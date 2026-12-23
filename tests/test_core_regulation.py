@@ -1,0 +1,452 @@
+"""Tests for the regulation over time."""
+
+import pytest
+
+from custom_components.ev_opticharge.core import Memory, Readings, Settings, step
+
+SETTINGS = Settings()
+WITH_POWER = Settings(has_power=True)
+
+
+def at(now, currents=(3, 3, 3), limit=16, **readings):
+    """Return a snapshot of a connected, idle car on a quiet house."""
+    return Readings(now=now, currents=currents, limit=limit, **readings)
+
+
+def run(settings, timeline, memory=None):
+    """Drive step through the readings; return the decisions and last memory."""
+    memory = memory or Memory()
+    decisions = []
+    for readings in timeline:
+        decision, memory = step(settings, readings, memory)
+        decisions.append(decision)
+    return decisions, memory
+
+
+def limits(decisions):
+    return [decision.set_limit for decision in decisions]
+
+
+def events(decisions):
+    return [decision.events for decision in decisions]
+
+
+# Overload
+
+
+@pytest.mark.parametrize(
+    ("currents", "limit", "expected"),
+    [
+        pytest.param((19, 3, 3), 16, 13, id="whole-amps"),
+        pytest.param((18.2, 3, 3), 16, 13, id="excess-rounds-up"),
+        pytest.param((30, 3, 3), 16, 6, id="not-below-minimum"),
+        pytest.param((19, 18, 3), 16, 13, id="two-phases-use-the-highest"),
+        pytest.param((17, 3, 3), 32, 16, id="not-above-maximum"),
+    ],
+)
+def test_overload_lowers_limit_after_delay(currents, limit, expected):
+    decisions, memory = run(SETTINGS, [at(t, currents, limit) for t in (0, 14, 15)])
+
+    assert limits(decisions) == [None, None, expected]
+    assert [d.status for d in decisions] == ["monitoring", "monitoring", "reducing"]
+    assert all(d.overload for d in decisions)
+    assert (memory.set_value, memory.set_at) == (expected, 15)
+
+
+def test_current_at_the_limit_is_no_overload():
+    decisions, _ = run(SETTINGS, [at(t, (16, 3, 3)) for t in (0, 15, 30)])
+
+    assert limits(decisions) == [None] * 3
+    assert not any(d.overload for d in decisions)
+
+
+def test_overload_delay_restarts_after_a_gap():
+    decisions, _ = run(
+        SETTINGS, [at(0, (19,)), at(10, (16,)), at(12, (19,)), at(26, (19,))]
+    )
+
+    assert limits(decisions) == [None] * 4
+
+
+def test_missing_reading_does_not_restart_overload_delay():
+    decisions, _ = run(SETTINGS, [at(0, (19,)), at(10, (None,)), at(15, (19,))])
+
+    assert limits(decisions) == [None, None, 13]
+
+
+def test_reductions_keep_a_gap():
+    over = (19, 18, 3)
+    decisions, _ = run(
+        SETTINGS,
+        [at(0, over), at(15, over), at(20, over, 13), at(34, over, 13)]
+        + [at(35, over, 13)],
+    )
+
+    assert limits(decisions) == [None, 13, None, None, 10]
+
+
+@pytest.mark.parametrize(
+    ("currents", "expected"),
+    [
+        pytest.param((19,), None, id="same-excess"),
+        pytest.param((18,), None, id="smaller-excess-does-not-raise"),
+        pytest.param((21,), 11, id="larger-excess"),
+    ],
+)
+def test_overload_while_reduction_is_unconfirmed(currents, expected):
+    memory = Memory(over_since=0, set_value=13, set_at=15, seen_limit=16)
+
+    decisions, after = run(SETTINGS, [at(35, currents)], memory)
+
+    assert limits(decisions) == [expected]
+    if expected is None:
+        assert after.set_at == 15  # the read-back timer keeps running
+
+
+@pytest.mark.parametrize(
+    ("set_value", "expected"),
+    [
+        pytest.param(12, 9, id="from-last-sent"),
+        pytest.param(6, None, id="already-at-minimum"),
+        pytest.param(None, 6, id="nothing-known"),
+    ],
+)
+def test_overload_with_unknown_limit(set_value, expected):
+    memory = Memory(set_value=set_value, set_at=None if set_value is None else -500)
+
+    decisions, _ = run(SETTINGS, [at(t, (19,), None) for t in (0, 15)], memory)
+
+    assert limits(decisions) == [None, expected]
+
+
+@pytest.mark.parametrize("limit", [5, 6])
+def test_overload_at_or_below_minimum_sends_nothing(limit):
+    decisions, _ = run(SETTINGS, [at(t, (19,), limit) for t in (0, 15, 40)])
+
+    assert limits(decisions) == [None] * 3
+    assert decisions[-1].status == "reducing"
+
+
+def test_overload_cancels_unconfirmed_raise():
+    memory = Memory(set_value=16, set_at=0, seen_limit=6)
+
+    decisions, _ = run(SETTINGS, [at(t, (19,), 6) for t in (10, 25)], memory)
+
+    assert limits(decisions) == [None, 6]
+
+
+def test_overload_right_after_raise_waits_only_the_delay():
+    memory = Memory(set_value=16, set_at=0, seen_limit=16)
+
+    decisions, _ = run(SETTINGS, [at(t, (19,)) for t in (1, 16)], memory)
+
+    assert limits(decisions) == [None, 13]
+
+
+# Moving to the target
+
+
+def test_raise_needs_stable_target():
+    timeline = [at(0, (9,), 8), at(30, (4,), 8), at(89, (4,), 8), at(90, (4,), 8)]
+
+    decisions, memory = run(SETTINGS, timeline)
+
+    assert limits(decisions) == [None, None, None, 12]
+    assert [d.target for d in decisions] == [7, 12, 12, 12]
+    assert decisions[-1].status == "monitoring"
+    assert (memory.set_value, memory.set_at) == (12, 90)
+
+
+def test_raise_needs_time_since_last_change():
+    memory = Memory(set_value=8, set_at=0, seen_limit=8)
+
+    decisions, _ = run(SETTINGS, [at(t, (4,), 8) for t in (10, 119, 120)], memory)
+
+    assert limits(decisions) == [None, None, 12]
+
+
+def charging(now, power_at, limit=8, house=4):
+    """Return a charging snapshot whose power matches the limit."""
+    return at(
+        now,
+        (house + limit,),
+        limit,
+        charging=True,
+        power_w=limit * 230,
+        power_at=power_at,
+    )
+
+
+@pytest.mark.parametrize("stale", [None, 90, 100])
+def test_raise_while_charging_needs_fresh_power(stale):
+    memory = Memory(set_value=8, set_at=100, seen_limit=8)
+
+    decisions, _ = run(
+        WITH_POWER,
+        [charging(110, stale), charging(220, stale), charging(230, 101)],
+        memory,
+    )
+
+    assert limits(decisions) == [None, None, 12]
+
+
+def test_raise_without_charging_ignores_power_age():
+    memory = Memory(set_value=8, set_at=0, seen_limit=8)
+
+    decisions, _ = run(WITH_POWER, [at(t, (4,), 8) for t in (60, 120)], memory)
+
+    assert limits(decisions) == [None, 12]
+
+
+def test_lowering_to_target_does_not_need_fresh_power():
+    memory = Memory(set_value=12, set_at=0, seen_limit=12)
+    timeline = [charging(t, None, limit=12, house=4.5) for t in (60, 119, 120)]
+    settings = Settings(has_power=True, phase_limit=16.5, charger_max=11)
+
+    decisions, _ = run(settings, timeline, memory)
+
+    assert limits(decisions) == [None, None, 11]
+
+
+@pytest.mark.parametrize("set_value", [None, 8])
+def test_no_raise_from_unknown_limit(set_value):
+    memory = Memory(set_value=set_value, set_at=None if set_value is None else -500)
+
+    decisions, _ = run(SETTINGS, [at(t, (4,), None) for t in (0, 60, 200)], memory)
+
+    assert limits(decisions) == [None] * 3
+
+
+def test_unsigned_export_goes_to_minimum():
+    decisions, _ = run(SETTINGS, [at(t, (10, 10, 10)) for t in (0, 30, 60)])
+
+    assert limits(decisions) == [None, None, 6]
+    assert {d.target for d in decisions} == {6}
+
+
+# Disabled and not connected
+
+
+def test_disabled_holds_minimum_without_resending_every_tick():
+    decisions, _ = run(SETTINGS, [at(t, enabled=False) for t in (0, 10, 119, 120, 130)])
+
+    assert limits(decisions) == [6, None, None, 6, None]
+    assert {d.status for d in decisions} == {"off"}
+    assert events(decisions) == [(), (), (), ("limit_not_applied",), ()]
+
+
+def test_disabled_at_minimum_sends_nothing():
+    decisions, _ = run(SETTINGS, [at(t, limit=6, enabled=False) for t in (0, 200)])
+
+    assert limits(decisions) == [None, None]
+
+
+def test_disabled_with_nothing_known_sends_nothing():
+    decisions, _ = run(SETTINGS, [at(0, limit=None, enabled=False)])
+
+    assert limits(decisions) == [None]
+
+
+def test_disabling_right_after_a_raise_goes_to_minimum():
+    memory = Memory(set_value=16, set_at=0, seen_limit=16)
+
+    decisions, _ = run(SETTINGS, [at(5, enabled=False)], memory)
+
+    assert limits(decisions) == [6]
+
+
+def test_disabled_overrules_manual_change():
+    memory = Memory(set_value=6, set_at=0, seen_limit=6)
+
+    decisions, _ = run(SETTINGS, [at(200, enabled=False)], memory)
+
+    assert limits(decisions) == [6]
+    assert events(decisions) == [()]
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_not_connected_sends_nothing(enabled):
+    timeline = [at(t, (19,), connected=False, enabled=enabled) for t in (0, 15, 200)]
+
+    decisions, _ = run(SETTINGS, timeline)
+
+    assert limits(decisions) == [None] * 3
+    assert decisions[-1].status == ("waiting" if enabled else "off")
+
+
+def test_timers_run_while_not_connected():
+    timeline = [at(0, (19,), connected=False), at(15, (19,))]
+    assert limits(run(SETTINGS, timeline)[0]) == [None, 13]
+
+    timeline = [at(t, (None,), connected=False) for t in (0, 60)] + [at(70, (None,))]
+    decisions, _ = run(SETTINGS, timeline)
+    assert limits(decisions) == [None, None, 6]
+    assert [d.status for d in decisions] == ["waiting", "waiting", "no_data"]
+
+
+# Missing data
+
+
+def test_no_data_goes_to_minimum_and_reports_once():
+    gone = (3, None, 3)
+    timeline = [at(0, gone), at(59, gone), at(60, gone), at(70, gone, 6), at(80)]
+
+    decisions, memory = run(SETTINGS, timeline)
+
+    assert limits(decisions) == [None, None, 6, None, None]
+    assert events(decisions) == [(), (), ("no_data",), (), ("data_restored",)]
+    assert [d.status for d in decisions[1:4]] == ["monitoring", "no_data", "no_data"]
+    assert decisions[-1].status == "monitoring"
+    assert (memory.no_data, memory.no_data_since) == (False, None)
+
+
+def test_short_gap_is_not_reported():
+    decisions, _ = run(SETTINGS, [at(0, (None,)), at(59, (None,)), at(60), at(70)])
+
+    assert limits(decisions) == [None] * 4
+    assert events(decisions) == [()] * 4
+
+
+def test_no_data_with_unknown_limit_sends_minimum_once():
+    decisions, _ = run(SETTINGS, [at(t, (None,), None) for t in (0, 60, 70, 300)])
+
+    assert limits(decisions) == [None, 6, None, None]
+
+
+def test_no_data_cancels_unconfirmed_raise():
+    memory = Memory(set_value=16, set_at=0, seen_limit=6)
+
+    decisions, _ = run(SETTINGS, [at(t, (None,), 6) for t in (10, 70)], memory)
+
+    assert limits(decisions) == [None, 6]
+
+
+def test_missing_power_counts_only_while_charging():
+    def timeline(is_charging):
+        return [at(t, limit=13, charging=is_charging) for t in (0, 30, 60)]
+
+    decisions, _ = run(WITH_POWER, timeline(True))
+    assert limits(decisions) == [None, None, 6]
+    assert decisions[-1].status == "no_data"
+
+    decisions, _ = run(WITH_POWER, timeline(False))
+    assert limits(decisions) == [None] * 3
+    assert decisions[-1].status == "monitoring"
+
+
+def test_no_lowering_to_target_while_power_is_missing():
+    settings = Settings(has_power=True, no_data_delay=300)
+    timeline = [at(t, (15,), 12, charging=True) for t in (0, 60, 200)]
+
+    assert limits(run(settings, timeline)[0]) == [None] * 3
+
+
+# Read-back
+
+
+def test_unapplied_limit_is_sent_again_each_timeout():
+    memory = Memory(set_value=12, set_at=0, seen_limit=16)
+    timeline = [at(t, (4,)) for t in (10, 119, 120, 130, 239, 240)]
+
+    decisions, _ = run(SETTINGS, timeline, memory)
+
+    assert limits(decisions) == [None, None, 12, None, None, 12]
+    assert [i for i, e in enumerate(events(decisions)) if e] == [2, 5]
+    assert decisions[2].events == ("limit_not_applied",)
+
+
+def test_applied_limit_is_not_sent_again():
+    memory = Memory(set_value=12, set_at=0, seen_limit=16)
+
+    decisions, after = run(
+        SETTINGS, [at(t, (4,), 12.0) for t in (90, 120, 300)], memory
+    )
+
+    assert limits(decisions) == [None] * 3
+    assert events(decisions) == [()] * 3
+    assert after.set_at == 0
+
+
+def test_unknown_limit_is_not_judged_as_unapplied():
+    memory = Memory(set_value=12, set_at=0, seen_limit=16)
+
+    decisions, _ = run(SETTINGS, [at(200, (4,), None), at(210, (4,))], memory)
+
+    assert limits(decisions) == [None, 12]
+    assert events(decisions) == [(), ("limit_not_applied",)]
+
+
+@pytest.mark.parametrize(
+    ("currents", "expected"),
+    [
+        pytest.param((3,), 13, id="still-room"),
+        pytest.param((7,), 9, id="less-room"),
+        pytest.param((None,), None, id="no-reading"),
+        pytest.param((17,), None, id="overload"),
+    ],
+)
+def test_unapplied_raise_is_not_repeated_blindly(currents, expected):
+    memory = Memory(set_value=13, set_at=0, seen_limit=8)
+
+    decisions, _ = run(SETTINGS, [at(120, currents, 8)], memory)
+
+    assert limits(decisions) == [expected]
+
+
+def test_repeating_a_raise_while_charging_needs_fresh_power():
+    memory = Memory(set_value=12, set_at=0, seen_limit=8)
+
+    decisions, _ = run(WITH_POWER, [charging(120, 0), charging(130, 125)], memory)
+
+    assert limits(decisions) == [None, 12]
+
+
+@pytest.mark.parametrize(("set_value", "expected"), [(5, 6), (20, 16)])
+def test_repeated_limit_stays_in_range(set_value, expected):
+    memory = Memory(set_value=set_value, set_at=0, seen_limit=32)
+
+    decisions, _ = run(SETTINGS, [at(120, (12,), 32)], memory)
+
+    assert limits(decisions) == [expected]
+
+
+def test_unapplied_limit_is_reported_when_overload_lowers_further():
+    memory = Memory(over_since=0, set_value=13, set_at=15, seen_limit=16)
+
+    decisions, _ = run(SETTINGS, [at(135, (21,))], memory)
+
+    assert limits(decisions) == [11]
+    assert events(decisions) == [("limit_not_applied",)]
+
+
+# Manual change of the limit
+
+
+@pytest.mark.parametrize("seen", [12, 16], ids=["confirmed", "still-pending"])
+def test_manual_change_is_adopted(seen):
+    memory = Memory(set_value=12, set_at=0, seen_limit=seen)
+    timeline = [at(t, (4,), 10) for t in (50, 60, 120, 169, 170)]
+
+    decisions, _ = run(SETTINGS, timeline, memory)
+    _, adopted = run(SETTINGS, timeline[:1], memory)
+
+    assert limits(decisions) == [None, None, None, None, 12]
+    assert events(decisions) == [()] * 5
+    assert (adopted.set_value, adopted.set_at) == (10, 50)
+
+
+def test_overload_is_handled_after_manual_change():
+    memory = Memory(set_value=12, set_at=0, seen_limit=12)
+
+    decisions, _ = run(SETTINGS, [at(t, (18,), 16) for t in (50, 64, 65)], memory)
+
+    assert limits(decisions) == [None, None, 14]
+
+
+def test_pause_and_target_are_left_alone():
+    decisions, _ = run(
+        Settings(has_pause=True),
+        [at(t, (19,), 6, soc=100, charging=True) for t in (0, 15, 100)],
+    )
+
+    assert {(d.pause, d.set_to_target) for d in decisions} == {(None, None)}

@@ -1,7 +1,7 @@
 """Control core of EV OptiCharge: plain Python, no Home Assistant imports."""
 
-from dataclasses import dataclass
-from math import floor
+from dataclasses import dataclass, replace
+from math import ceil, floor
 
 DEFAULT_VOLTAGE = 230.0
 # Below this a voltage reading is not a plausible mains voltage.
@@ -50,6 +50,38 @@ class Readings:
     target_soc: float = 80
 
 
+@dataclass(frozen=True)
+class Memory:
+    """What the regulator remembers between two steps; times as Readings.now."""
+
+    over_since: float | None = None
+    no_data_since: float | None = None
+    no_data: bool = False
+    wanted: int | None = None  # target seen, for stability timing
+    wanted_since: float | None = None
+    set_value: int | None = None  # last limit this integration sent or adopted
+    set_at: float | None = None
+    at_min_since: float | None = None
+    free_since: float | None = None
+    paused_overload: bool = False
+    paused_overload_at: float | None = None
+    paused_target: bool = False
+    seen_limit: float | None = None  # last limit the charger reported
+
+
+@dataclass(frozen=True)
+class Decision:
+    """What to do now; None means leave as it is."""
+
+    set_limit: int | None = None
+    pause: bool | None = None  # True pause, False resume
+    set_to_target: bool | None = None
+    status: str = "off"
+    target: int | None = None
+    overload: bool = False
+    events: tuple[str, ...] = ()
+
+
 def _voltage(r: Readings, phase: int) -> float:
     """Return the measured voltage of a phase, or the default one."""
     voltage = r.voltages[phase] if phase < len(r.voltages) else None
@@ -93,3 +125,195 @@ def target_current(settings: Settings, r: Readings) -> int | None:
         return None
     free = floor(settings.phase_limit - load)
     return min(max(free, settings.charger_min), settings.charger_max)
+
+
+def _excess(settings: Settings, r: Readings) -> float:
+    """Return how far the highest known phase current is above the limit."""
+    known = [current for current in r.currents if current is not None]
+    # Rounded so that float noise cannot add an amp when rounding up.
+    return round(max(known, default=0) - settings.phase_limit, 6)
+
+
+def _data_missing(settings: Settings, r: Readings) -> bool:
+    """Return whether a reading that regulation depends on is missing."""
+    if not r.currents or None in r.currents:
+        return True
+    return settings.has_power and r.charging and r.power_w is None
+
+
+def _reported_limit(r: Readings) -> int | None:
+    """Return the charger's limit in the whole amps this integration sends."""
+    return None if r.limit is None else floor(r.limit)
+
+
+def _track_time(settings: Settings, r: Readings, m: Memory) -> Memory:
+    """Update since when there is an overload, missing data and this target."""
+    missing = _data_missing(settings, r)
+
+    over_since = m.over_since
+    if _excess(settings, r) > 0:
+        if over_since is None:
+            over_since = r.now
+    elif not missing:  # a gap in the readings does not prove the overload over
+        over_since = None
+
+    no_data_since = None
+    if missing:
+        no_data_since = r.now if m.no_data_since is None else m.no_data_since
+    no_data = missing and r.now - no_data_since >= settings.no_data_delay
+
+    # A target from incomplete readings must not count as stable.
+    wanted = None if missing else target_current(settings, r)
+    wanted_since = m.wanted_since if wanted == m.wanted else r.now
+
+    return replace(
+        m,
+        over_since=over_since,
+        no_data_since=no_data_since,
+        no_data=no_data,
+        wanted=wanted,
+        wanted_since=wanted_since,
+    )
+
+
+def _changed_by_hand(r: Readings, m: Memory) -> bool:
+    """Return whether the charger moved to a limit this integration did not send."""
+    return (
+        r.limit is not None
+        and m.seen_limit is not None
+        and r.limit != m.seen_limit
+        and _reported_limit(r) != m.set_value
+    )
+
+
+def _unapplied(r: Readings, m: Memory) -> bool:
+    """Return whether the charger reports another limit than the one sent."""
+    reported = _reported_limit(r)
+    return None not in (m.set_value, reported) and m.set_value != reported
+
+
+def _may_raise(settings: Settings, r: Readings, m: Memory) -> bool:
+    """Return whether the power reading is recent enough to raise the limit."""
+    if not (settings.has_power and r.charging):
+        return True
+    if r.power_at is None:
+        return False
+    return m.set_at is None or r.power_at > m.set_at
+
+
+def _minimum(settings: Settings, r: Readings, m: Memory) -> int | None:
+    """Return the minimum if it has to be sent to get or keep the charger there."""
+    above = r.limit is not None and r.limit > settings.charger_min
+    if m.set_value == settings.charger_min:
+        needed = above and r.now - m.set_at >= settings.readback_timeout
+    else:
+        # A higher limit that was sent may still take effect.
+        sent_above = (m.set_value or 0) > settings.charger_min
+        unknown = r.limit is None and r.enabled
+        needed = above or sent_above or unknown
+    return settings.charger_min if needed else None
+
+
+def _reduced(settings: Settings, r: Readings, m: Memory) -> int | None:
+    """Return the lower limit for a lasting overload, None if there is none to send."""
+    # Raises never happen during an overload, so a limit sent since it began
+    # was a reduction and gets time to show in the readings.
+    reduced_before = m.set_at is not None and m.set_at > m.over_since
+    if reduced_before and r.now - m.set_at < settings.reduce_guard:
+        return None
+    reported = _reported_limit(r)
+    base = m.set_value if reported is None else reported
+    if base is None:
+        return settings.charger_min
+    lowered = base - ceil(_excess(settings, r))
+    lowered = min(max(lowered, settings.charger_min), settings.charger_max)
+    # Sending the same or a higher value again would only restart the read-back.
+    current = m.set_value if _unapplied(r, m) else base
+    return lowered if lowered < current else None
+
+
+def _repeated(settings: Settings, r: Readings, m: Memory) -> int | None:
+    """Return the limit to send again after the charger did not apply it."""
+    if m.set_value < _reported_limit(r):
+        # A value adopted from the charger may be outside the configured range.
+        return min(max(m.set_value, settings.charger_min), settings.charger_max)
+    # The room for a raise may be gone by now.
+    if m.wanted is None or m.over_since is not None or not _may_raise(settings, r, m):
+        return None
+    return min(m.set_value, m.wanted)
+
+
+def _towards_target(settings: Settings, r: Readings, m: Memory) -> int | None:
+    """Return the target if the limit may move there now."""
+    if m.wanted is None or m.over_since is not None:
+        return None
+    if r.now - m.wanted_since < settings.raise_stable:
+        return None
+    if m.set_at is not None and r.now - m.set_at < settings.raise_min_interval:
+        return None
+    reported = _reported_limit(r)
+    current = m.set_value if reported is None else reported
+    if current is None or m.wanted == current:
+        return None
+    if m.wanted > current and (reported is None or not _may_raise(settings, r, m)):
+        return None
+    return m.wanted
+
+
+def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
+    """Return what to do for this snapshot, and the memory for the next one."""
+    had_no_data = m.no_data
+    m = _track_time(settings, r, m)
+    events = []
+    if m.no_data != had_no_data:
+        events.append("no_data" if m.no_data else "data_restored")
+
+    by_hand = _changed_by_hand(r, m)
+    hold_minimum = not r.enabled or m.no_data
+    if by_hand and not hold_minimum:
+        m = replace(m, set_value=_reported_limit(r), set_at=r.now)
+    if r.limit is not None:
+        m = replace(m, seen_limit=r.limit)
+
+    overload = _excess(settings, r) > 0
+    lasting = overload and r.now - m.over_since >= settings.overload_delay
+    unapplied = _unapplied(r, m)
+    timed_out = unapplied and r.now - m.set_at >= settings.readback_timeout
+
+    value = None
+    if not r.connected:
+        pass
+    elif hold_minimum:
+        value = _minimum(settings, r, m)
+    else:
+        if lasting:
+            value = _reduced(settings, r, m)
+        if value is None and timed_out:
+            value = _repeated(settings, r, m)
+        if value is None and not unapplied:
+            value = _towards_target(settings, r, m)
+
+    if value is not None:
+        if timed_out and not by_hand:
+            events.append("limit_not_applied")
+        m = replace(m, set_value=value, set_at=r.now)
+
+    if not r.enabled:
+        status = "off"
+    elif not r.connected:
+        status = "waiting"
+    elif m.no_data:
+        status = "no_data"
+    elif lasting:
+        status = "reducing"
+    else:
+        status = "monitoring"
+
+    decision = Decision(
+        set_limit=value,
+        status=status,
+        target=target_current(settings, r),
+        overload=overload,
+        events=tuple(events),
+    )
+    return decision, m

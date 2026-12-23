@@ -350,6 +350,26 @@ def test_lowering_to_target_while_charging_needs_fresh_power(stale):
     assert limits(decisions) == [None, None, None, 11]
 
 
+@pytest.mark.parametrize(
+    ("settings", "is_charging", "expected"),
+    [
+        pytest.param(WITH_POWER, True, None, id="charging-with-power-sensor"),
+        pytest.param(WITH_POWER, False, 6, id="not-charging"),
+        pytest.param(SETTINGS, True, 6, id="no-power-sensor"),
+    ],
+)
+def test_lowering_to_target_with_unknown_limit(settings, is_charging, expected):
+    memory = Memory(set_value=12, set_at=0, seen_limit=12, confirmed_at=50)
+    timeline = [
+        at(t, (15.5,), None, charging=is_charging, power_w=1000, power_at=t)
+        for t in (200, 260)
+    ]
+
+    decisions, _ = run(settings, timeline, memory)
+
+    assert limits(decisions) == [None, expected]
+
+
 def test_overload_does_not_need_fresh_power():
     memory = Memory(set_value=12, set_at=0, seen_limit=12, confirmed_at=50)
     timeline = [charging(t, 10, limit=12, house=7) for t in (60, 75)]

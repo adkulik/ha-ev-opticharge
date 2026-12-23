@@ -280,7 +280,8 @@ def _towards_target(settings: Settings, r: Readings, m: Memory) -> int | None:
     current = m.set_value if reported is None else reported
     if current is None or m.wanted == current:
         return None
-    if m.wanted > current and reported is None:
+    uses_power = settings.has_power and r.charging
+    if reported is None and (uses_power or m.wanted > current):
         return None
     if not _power_is_fresh(settings, r, m):
         return None

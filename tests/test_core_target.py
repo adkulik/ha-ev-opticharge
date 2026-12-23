@@ -63,6 +63,13 @@ from custom_components.ev_opticharge.core import (
             id="one-phase",
         ),
         pytest.param(
+            Settings(has_power=True),
+            Readings(now=0, currents=(12, 12, 12), power_w=11040, charging=False),
+            12,
+            6,
+            id="stale-power-ignored-when-not-charging",
+        ),
+        pytest.param(
             Settings(),
             Readings(now=0, currents=(14, 2, 2), limit=10, charging=True),
             4,

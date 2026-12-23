@@ -25,6 +25,7 @@ class Settings:
     min_before_pause: float = 30
     resume_free: float = 120
     min_pause: float = 180
+    # Minimum gap between two overload reductions, used by the regulation step.
     reduce_guard: float = 20
 
 
@@ -62,11 +63,13 @@ def _charger_share(settings: Settings, r: Readings, phase: int) -> float:
 
     An unknown share counts as 0, which can only lower the target current.
     """
+    if not r.charging:
+        return 0  # a power reading may still show the finished session
     if settings.has_power:
         if r.power_w is None:
             return 0
         return r.power_w / len(r.currents) / _voltage(r, phase)
-    if r.charging and r.limit is not None:
+    if r.limit is not None:
         return r.limit
     return 0
 

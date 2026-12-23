@@ -107,7 +107,7 @@ def test_overload_while_reduction_is_unconfirmed(currents, expected):
     ("set_value", "expected"),
     [
         pytest.param(12, 9, id="from-last-sent"),
-        pytest.param(6, None, id="already-at-minimum"),
+        pytest.param(6, 6, id="minimum-sent-long-ago"),
         pytest.param(None, 6, id="nothing-known"),
     ],
 )
@@ -141,6 +141,64 @@ def test_overload_right_after_raise_waits_only_the_delay():
     decisions, _ = run(SETTINGS, [at(t, (19,)) for t in (1, 16)], memory)
 
     assert limits(decisions) == [None, 13]
+
+
+def test_reductions_keep_a_gap_when_the_overload_returns():
+    over = [at(t, (19,), 13) for t in (17, 32, 34, 35)]
+    timeline = [at(0, (19,)), at(15, (19,)), at(16, (13,), 13), *over]
+
+    decisions, _ = run(SETTINGS, timeline)
+
+    assert limits(decisions) == [None, 13, None, None, None, None, 10]
+
+
+def sent(decisions, timeline):
+    """Return (time, limit) of every limit sent."""
+    return [
+        (r.now, d.set_limit)
+        for r, d in zip(timeline, decisions, strict=True)
+        if d.set_limit is not None
+    ]
+
+
+def test_lasting_overload_with_frozen_limit_goes_to_minimum():
+    timeline = [at(0, (19,)), *(at(t, (18,)) for t in range(15, 601, 5))]
+    timeline[1] = at(15, (19,))
+
+    decisions, _ = run(SETTINGS, timeline)
+
+    assert sent(decisions, timeline) == [
+        (15, 13),
+        (135, 6),
+        (255, 6),
+        (375, 6),
+        (495, 6),
+    ]
+    assert {d.events for d in decisions if d.set_limit == 6} == {("limit_not_applied",)}
+
+
+def test_lasting_overload_with_unknown_limit_repeats_minimum():
+    timeline = [at(t, (26,), None) for t in range(0, 501, 5)]
+
+    decisions, _ = run(SETTINGS, timeline)
+
+    assert sent(decisions, timeline) == [
+        (15, 6),
+        (135, 6),
+        (255, 6),
+        (375, 6),
+        (495, 6),
+    ]
+    assert events(decisions) == [()] * len(timeline)
+
+
+def test_unknown_limit_stops_repeating_when_the_overload_ends():
+    timeline = [at(t, (26,), None) for t in (0, 15)]
+    timeline += [at(t, (10,), None) for t in range(20, 401, 10)]
+
+    decisions, _ = run(SETTINGS, timeline)
+
+    assert sent(decisions, timeline) == [(15, 6)]
 
 
 # Moving to the target
@@ -177,16 +235,89 @@ def charging(now, power_at, limit=8, house=4):
     )
 
 
-@pytest.mark.parametrize("stale", [None, 90, 100])
-def test_raise_while_charging_needs_fresh_power(stale):
+@pytest.mark.parametrize("stale", [None, 90, 105, 110])
+def test_raise_while_charging_needs_power_after_confirmation(stale):
     memory = Memory(set_value=8, set_at=100, seen_limit=8)
 
     decisions, _ = run(
         WITH_POWER,
-        [charging(110, stale), charging(220, stale), charging(230, 101)],
+        [charging(110, stale), charging(220, stale), charging(230, 111)],
         memory,
     )
 
+    assert limits(decisions) == [None, None, 12]
+
+
+def test_power_between_send_and_confirmation_allows_no_raise():
+    def reading(now, amps, limit, power_at, power_amps):
+        return at(
+            now,
+            (10 + amps,),
+            limit,
+            charging=True,
+            power_w=power_amps * 230,
+            power_at=power_at,
+        )
+
+    timeline = [
+        reading(0, 16, 16, -30, 16),
+        reading(15, 16, 16, -30, 16),  # 6 is sent
+        reading(60, 16, 16, 60, 16),  # new power reading, limit not applied yet
+        reading(75, 6, 16, 60, 16),  # applied: the old power hides the house load
+        reading(105, 6, 6, 60, 16),  # reported
+        reading(135, 6, 6, 60, 16),
+        reading(149, 6, 6, 60, 16),
+        reading(150, 6, 6, 150, 6),
+        reading(300, 6, 6, 240, 6),
+    ]
+
+    decisions, memory = run(WITH_POWER, timeline)
+
+    assert sent(decisions, timeline) == [(15, 6)]
+    assert decisions[5].target == 16  # what the outdated power suggests
+    assert memory.confirmed_at == 105
+
+
+@pytest.mark.parametrize("offset", range(0, 90, 10))
+def test_slow_charger_is_not_raised_on_old_power(offset):
+    """Closed loop: applied after 60 s, reported after 90 s, power every 90 s."""
+    memory = Memory()
+    sends = [(-1000, 16)]
+    power_w, power_at = 16 * 230, -10
+
+    def in_effect(now, delay):
+        return [value for when, value in sends if when + delay <= now][-1]
+
+    for now in range(0, 1801, 5):
+        house = 10 if now < 900 else 2
+        amps = in_effect(now, 60)
+        if now % 90 == offset:
+            power_w, power_at = amps * 230, now
+        readings = at(
+            now,
+            (house + amps,),
+            in_effect(now, 90),
+            charging=True,
+            power_w=power_w,
+            power_at=power_at,
+        )
+        decision, memory = step(WITH_POWER, readings, memory)
+        if decision.set_limit is not None:
+            sends.append((now, decision.set_limit))
+
+    assert [value for when, value in sends if when < 900] == [16, 6]
+    after = [value for when, value in sends if when >= 900]
+    assert after[0] == max(after) == 14
+
+
+def test_no_raise_after_adoption_until_new_power():
+    memory = Memory(set_value=12, set_at=0, seen_limit=12, confirmed_at=5)
+    timeline = [charging(t, p) for t, p in ((50, 50), (170, 50), (180, 51))]
+
+    decisions, adopted = run(WITH_POWER, timeline[:1], memory)
+    assert adopted.confirmed_at == 50
+
+    decisions, _ = run(WITH_POWER, timeline, memory)
     assert limits(decisions) == [None, None, 12]
 
 
@@ -394,11 +525,12 @@ def test_unapplied_raise_is_not_repeated_blindly(currents, expected):
 
 
 def test_repeating_a_raise_while_charging_needs_fresh_power():
-    memory = Memory(set_value=12, set_at=0, seen_limit=8)
+    memory = Memory(set_value=12, set_at=0, seen_limit=8, wanted=12, wanted_since=0)
+    timeline = [charging(120, 110), charging(130, 110), charging(140, 125)]
+    decisions, _ = run(WITH_POWER, timeline, memory)
 
-    decisions, _ = run(WITH_POWER, [charging(120, 0), charging(130, 125)], memory)
-
-    assert limits(decisions) == [None, 12]
+    assert limits(decisions) == [None, None, 12]
+    assert events(decisions) == [("limit_not_applied",), (), ()]
 
 
 @pytest.mark.parametrize(("set_value", "expected"), [(5, 6), (20, 16)])
@@ -410,12 +542,12 @@ def test_repeated_limit_stays_in_range(set_value, expected):
     assert limits(decisions) == [expected]
 
 
-def test_unapplied_limit_is_reported_when_overload_lowers_further():
+def test_unapplied_limit_is_reported_when_overload_goes_to_minimum():
     memory = Memory(over_since=0, set_value=13, set_at=15, seen_limit=16)
 
     decisions, _ = run(SETTINGS, [at(135, (21,))], memory)
 
-    assert limits(decisions) == [11]
+    assert limits(decisions) == [6]
     assert events(decisions) == [("limit_not_applied",)]
 
 

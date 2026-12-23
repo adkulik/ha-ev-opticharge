@@ -67,6 +67,8 @@ class Memory:
     paused_overload_at: float | None = None
     paused_target: bool = False
     seen_limit: float | None = None  # last limit the charger reported
+    confirmed_at: float | None = None  # since when it reports set_value
+    reduced_at: float | None = None  # last overload reduction
 
 
 @dataclass(frozen=True)
@@ -192,13 +194,30 @@ def _unapplied(r: Readings, m: Memory) -> bool:
     return None not in (m.set_value, reported) and m.set_value != reported
 
 
+def _track_confirmation(r: Readings, m: Memory) -> Memory:
+    """Update since when the charger reports the limit that was sent."""
+    if r.limit is None:
+        return m
+    if m.set_value is None or _unapplied(r, m):
+        return replace(m, confirmed_at=None)
+    if m.confirmed_at is None:
+        return replace(m, confirmed_at=r.now)
+    return m
+
+
 def _may_raise(settings: Settings, r: Readings, m: Memory) -> bool:
-    """Return whether the power reading is recent enough to raise the limit."""
+    """Return whether the power reading is recent enough to raise the limit.
+
+    A reading from before the charger applied the last limit does not match
+    the phase currents any more and would hide a part of the house load.
+    """
     if not (settings.has_power and r.charging):
         return True
     if r.power_at is None:
         return False
-    return m.set_at is None or r.power_at > m.set_at
+    if m.set_value is None:
+        return True
+    return m.confirmed_at is not None and r.power_at > m.confirmed_at
 
 
 def _minimum(settings: Settings, r: Readings, m: Memory) -> int | None:
@@ -216,10 +235,12 @@ def _minimum(settings: Settings, r: Readings, m: Memory) -> int | None:
 
 def _reduced(settings: Settings, r: Readings, m: Memory) -> int | None:
     """Return the lower limit for a lasting overload, None if there is none to send."""
-    # Raises never happen during an overload, so a limit sent since it began
-    # was a reduction and gets time to show in the readings.
-    reduced_before = m.set_at is not None and m.set_at > m.over_since
-    if reduced_before and r.now - m.set_at < settings.reduce_guard:
+    expired = m.set_at is not None and r.now - m.set_at >= settings.readback_timeout
+    if expired and _unapplied(r, m):
+        return settings.charger_min  # the reported limit cannot be relied on
+    if expired and r.limit is None and m.set_value == settings.charger_min:
+        return settings.charger_min  # the command may have been lost
+    if m.reduced_at is not None and r.now - m.reduced_at < settings.reduce_guard:
         return None
     reported = _reported_limit(r)
     base = m.set_value if reported is None else reported
@@ -271,9 +292,10 @@ def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
     by_hand = _changed_by_hand(r, m)
     hold_minimum = not r.enabled or m.no_data
     if by_hand and not hold_minimum:
-        m = replace(m, set_value=_reported_limit(r), set_at=r.now)
+        m = replace(m, set_value=_reported_limit(r), set_at=r.now, confirmed_at=r.now)
     if r.limit is not None:
         m = replace(m, seen_limit=r.limit)
+    m = _track_confirmation(r, m)
 
     overload = _excess(settings, r) > 0
     lasting = overload and r.now - m.over_since >= settings.overload_delay
@@ -288,15 +310,21 @@ def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
     else:
         if lasting:
             value = _reduced(settings, r, m)
+            if value is not None:
+                m = replace(m, reduced_at=r.now)
         if value is None and timed_out:
             value = _repeated(settings, r, m)
+            if value is None:
+                # Give up the raise; a new one follows once it is allowed again.
+                m = replace(m, set_value=_reported_limit(r), confirmed_at=r.now)
+                events.append("limit_not_applied")
         if value is None and not unapplied:
             value = _towards_target(settings, r, m)
 
     if value is not None:
         if timed_out and not by_hand:
             events.append("limit_not_applied")
-        m = replace(m, set_value=value, set_at=r.now)
+        m = replace(m, set_value=value, set_at=r.now, confirmed_at=None)
 
     if not r.enabled:
         status = "off"

@@ -205,11 +205,11 @@ def _track_confirmation(r: Readings, m: Memory) -> Memory:
     return m
 
 
-def _may_raise(settings: Settings, r: Readings, m: Memory) -> bool:
-    """Return whether the power reading is recent enough to raise the limit.
+def _power_is_fresh(settings: Settings, r: Readings, m: Memory) -> bool:
+    """Return whether the power reading is recent enough to trust the target.
 
     A reading from before the charger applied the last limit does not match
-    the phase currents any more and would hide a part of the house load.
+    the phase currents any more, so the house load would come out wrong.
     """
     if not (settings.has_power and r.charging):
         return True
@@ -259,7 +259,11 @@ def _repeated(settings: Settings, r: Readings, m: Memory) -> int | None:
         # A value adopted from the charger may be outside the configured range.
         return min(max(m.set_value, settings.charger_min), settings.charger_max)
     # The room for a raise may be gone by now.
-    if m.wanted is None or m.over_since is not None or not _may_raise(settings, r, m):
+    if (
+        m.wanted is None
+        or m.over_since is not None
+        or not _power_is_fresh(settings, r, m)
+    ):
         return None
     return min(m.set_value, m.wanted)
 
@@ -276,7 +280,9 @@ def _towards_target(settings: Settings, r: Readings, m: Memory) -> int | None:
     current = m.set_value if reported is None else reported
     if current is None or m.wanted == current:
         return None
-    if m.wanted > current and (reported is None or not _may_raise(settings, r, m)):
+    if m.wanted > current and reported is None:
+        return None
+    if not _power_is_fresh(settings, r, m):
         return None
     return m.wanted
 

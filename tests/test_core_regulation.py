@@ -278,24 +278,26 @@ def test_power_between_send_and_confirmation_allows_no_raise():
     assert memory.confirmed_at == 105
 
 
-@pytest.mark.parametrize("offset", range(0, 90, 10))
-def test_slow_charger_is_not_raised_on_old_power(offset):
-    """Closed loop: applied after 60 s, reported after 90 s, power every 90 s."""
+def closed_loop(offset, start, house):
+    """Run a slow charger for 1800 s; return (time, limit) of every limit sent.
+
+    A limit is applied after 60 s and reported after 90 s; the power reading
+    updates every 90 s, shifted by the offset. The first entry is the start.
+    """
     memory = Memory()
-    sends = [(-1000, 16)]
-    power_w, power_at = 16 * 230, -10
+    sends = [(-1000, start)]
+    power_w, power_at = start * 230, -10
 
     def in_effect(now, delay):
         return [value for when, value in sends if when + delay <= now][-1]
 
     for now in range(0, 1801, 5):
-        house = 10 if now < 900 else 2
         amps = in_effect(now, 60)
         if now % 90 == offset:
             power_w, power_at = amps * 230, now
         readings = at(
             now,
-            (house + amps,),
+            (house(now) + amps,),
             in_effect(now, 90),
             charging=True,
             power_w=power_w,
@@ -304,10 +306,15 @@ def test_slow_charger_is_not_raised_on_old_power(offset):
         decision, memory = step(WITH_POWER, readings, memory)
         if decision.set_limit is not None:
             sends.append((now, decision.set_limit))
+    return sends
 
-    assert [value for when, value in sends if when < 900] == [16, 6]
-    after = [value for when, value in sends if when >= 900]
-    assert after[0] == max(after) == 14
+
+@pytest.mark.parametrize("offset", range(0, 90, 10))
+def test_slow_charger_is_not_raised_on_old_power(offset):
+    sends = closed_loop(offset, start=16, house=lambda now: 10 if now < 900 else 2)
+
+    assert [value for _, value in sends] == [16, 6, 14]
+    assert sends[-1][0] >= 900
 
 
 def test_no_raise_after_adoption_until_new_power():
@@ -329,14 +336,35 @@ def test_raise_without_charging_ignores_power_age():
     assert limits(decisions) == [None, 12]
 
 
-def test_lowering_to_target_does_not_need_fresh_power():
+@pytest.mark.parametrize("stale", [None, 50, 60])
+def test_lowering_to_target_while_charging_needs_fresh_power(stale):
     memory = Memory(set_value=12, set_at=0, seen_limit=12)
-    timeline = [charging(t, None, limit=12, house=4.5) for t in (60, 119, 120)]
+    timeline = [
+        charging(t, power_at, limit=12, house=4.5)
+        for t, power_at in ((60, stale), (120, stale), (200, stale), (210, 61))
+    ]
     settings = Settings(has_power=True, phase_limit=16.5, charger_max=11)
 
     decisions, _ = run(settings, timeline, memory)
 
-    assert limits(decisions) == [None, None, 11]
+    assert limits(decisions) == [None, None, None, 11]
+
+
+def test_overload_does_not_need_fresh_power():
+    memory = Memory(set_value=12, set_at=0, seen_limit=12, confirmed_at=50)
+    timeline = [charging(t, 10, limit=12, house=7) for t in (60, 75)]
+
+    decisions, _ = run(WITH_POWER, timeline, memory)
+
+    assert limits(decisions) == [None, 9]
+
+
+@pytest.mark.parametrize("offset", range(0, 90, 10))
+def test_confirmed_raise_is_not_undone_by_old_power(offset):
+    """Closed loop on a quiet house: one raise to the target, then nothing."""
+    sends = closed_loop(offset, start=6, house=lambda now: 2)
+
+    assert [value for _, value in sends] == [6, 14]
 
 
 @pytest.mark.parametrize("set_value", [None, 8])

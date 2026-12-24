@@ -165,3 +165,95 @@ test("a Hungarian sentence is built from the same parts", () => {
   const text = sentence(view(), settings(), STRINGS.hu);
   assert.equal(text, "9 A-rel tölt, 64 %-ról 80 %-ig.");
 });
+
+const { findEntities, pickDevice, shouldUpdate } = card;
+
+const KEYS = [
+  "status",
+  "target_current",
+  "overload",
+  "dynamic_limit",
+  "charge_to_target",
+  "charge_target",
+  "use_window",
+  "window_start",
+  "window_end",
+];
+
+function registry(deviceId, prefix) {
+  const entries = {};
+  for (const key of KEYS) {
+    const entityId = `sensor.${prefix}_${key}`;
+    entries[entityId] = {
+      entity_id: entityId,
+      device_id: deviceId,
+      platform: "ev_opticharge",
+      translation_key: key,
+    };
+  }
+  return entries;
+}
+
+test("the nine entities are found by what they are, not by their names", () => {
+  const hass = {
+    entities: {
+      ...registry("dev1", "renamed_by_the_user"),
+      ...registry("dev2", "second"),
+      "sensor.other_status": {
+        entity_id: "sensor.other_status",
+        device_id: "dev1",
+        platform: "something_else",
+        translation_key: "status",
+      },
+    },
+  };
+  const found = findEntities(hass, "dev1");
+  assert.deepEqual(Object.keys(found).sort(), [...KEYS].sort());
+  for (const key of KEYS) {
+    assert.equal(found[key], `sensor.renamed_by_the_user_${key}`);
+  }
+});
+
+test("entities that do not exist are simply absent", () => {
+  assert.deepEqual(findEntities({ entities: {} }, "dev1"), {});
+  assert.deepEqual(findEntities({}, "dev1"), {});
+  assert.deepEqual(findEntities(undefined, "dev1"), {});
+});
+
+test("the only device is used without being chosen", () => {
+  assert.deepEqual(pickDevice({ entities: registry("dev1", "a") }, undefined), {
+    deviceId: "dev1",
+  });
+});
+
+test("a chosen device is used when it exists", () => {
+  const hass = { entities: { ...registry("dev1", "a"), ...registry("dev2", "b") } };
+  assert.deepEqual(pickDevice(hass, "dev2"), { deviceId: "dev2" });
+});
+
+test("several devices need a choice", () => {
+  const hass = { entities: { ...registry("dev1", "a"), ...registry("dev2", "b") } };
+  assert.deepEqual(pickDevice(hass, undefined), { error: "several" });
+});
+
+test("no device is reported as none", () => {
+  assert.deepEqual(pickDevice({ entities: {} }, undefined), { error: "none" });
+  assert.deepEqual(pickDevice({ entities: registry("dev1", "a") }, "gone"), {
+    error: "none",
+  });
+});
+
+test("the card redraws only when one of its entities changed", () => {
+  const a = { state: "on" };
+  const b = { state: "off" };
+  const before = { states: { "switch.x": a, "light.y": a }, language: "en" };
+  assert.equal(shouldUpdate(before, { ...before, states: { "switch.x": a, "light.y": b } }, ["switch.x"]), false);
+  assert.equal(shouldUpdate(before, { ...before, states: { "switch.x": b, "light.y": a } }, ["switch.x"]), true);
+  assert.equal(shouldUpdate(undefined, before, ["switch.x"]), true);
+  assert.equal(shouldUpdate(before, { ...before, language: "hu" }, ["switch.x"]), true);
+});
+
+test("nothing is claimed about the car while its connection is not known", () => {
+  const text = sentence(view({ connected: undefined, charging: undefined }), settings(), en);
+  assert.equal(text, "");
+});

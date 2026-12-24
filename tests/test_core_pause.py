@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from custom_components.ev_opticharge.core import Memory, Settings
+from custom_components.ev_opticharge.core import Memory, Settings, step
 from tests.helpers import at, events, limits, run
 
 SETTINGS = Settings(has_pause=True)
@@ -19,7 +19,7 @@ def car(now, currents=FREE, limit=6, charging=True, **readings):
 
 def paused(now, currents=FREE, **readings):
     """Return a snapshot of a car that the pause switch keeps from charging."""
-    return car(now, currents, charging=False, allowed=False, **readings)
+    return car(now, currents, charging=False, **{"allowed": False, **readings})
 
 
 def pauses(decisions):
@@ -302,6 +302,128 @@ def test_resume_sent_at_the_disconnect_expires_after_a_quick_return():
     assert commands(decisions, timeline) == [(10, False)]
 
 
+def against_someone_else(memory, until, turns_on_at, pauses_after, **readings):
+    """Return (time, pause) of every command while someone else keeps pausing.
+
+    The switch reads "off" until turns_on_at and follows a resume from then on.
+    Someone else turns it off again the given time after each "on".
+    """
+    sent, on_since = [], None
+    for now in range(10, until, 10):
+        if on_since is None and now >= turns_on_at:
+            resumed = [t for t, pause in sent if not pause and t >= turns_on_at]
+            if now == turns_on_at or now - 10 in resumed:
+                on_since = now
+        elif on_since is not None and now - on_since >= pauses_after:
+            on_since = None
+        extra = {name: value(now) for name, value in readings.items()}
+        snapshot = paused(now, allowed=on_since is not None, **extra)
+        decision, memory = step(SETTINGS, snapshot, memory)
+        if decision.pause is not None:
+            sent.append((now, decision.pause))
+    return sent
+
+
+@pytest.mark.parametrize("back_at", [600, 99999], ids=["plugged-in-again", "unplugged"])
+def test_resume_is_retried_until_the_switch_has_been_on(back_at):
+    timeline = [
+        paused(t, connected=t >= back_at, allowed=1500 <= t < 1620)
+        for t in range(10, 3000, 10)
+    ]
+
+    decisions, _ = run(SETTINGS, timeline, target_paused())
+
+    expected = [(t, False) for t in range(10, 1500, 120)]
+    assert commands(decisions, timeline) == expected
+
+
+@pytest.mark.parametrize("pauses_after", [30, 60, 90])
+def test_foreign_pause_after_plugging_in_again_is_resumed_once_at_most(pauses_after):
+    sent = against_someone_else(
+        target_paused(),
+        until=39000,
+        turns_on_at=36020,
+        pauses_after=pauses_after,
+        connected=lambda now: now >= 36000,
+    )
+
+    # The window that began at 36020 ends at 36140.
+    assert [t for t, _ in sent if t > 36020] == [36130]
+
+
+@pytest.mark.parametrize("connected", [False, True], ids=["unplugged", "connected"])
+def test_foreign_pause_after_a_resume_is_resumed_once_at_most(connected):
+    sent = against_someone_else(
+        target_paused(),
+        until=3000,
+        turns_on_at=20,
+        pauses_after=80,
+        connected=lambda now: connected,
+        to_target=lambda now: False,
+    )
+
+    assert sent == [(10, False), (130, False)]
+
+
+@pytest.mark.parametrize("last", [None, True, False], ids=["unknown", "on", "off"])
+def test_resume_window_ends_whatever_the_switch_reads(last):
+    off = {"to_target": False}
+    timeline = [paused(10, **off), paused(100, allowed=True, **off)]
+    timeline += [paused(220, allowed=last, **off)]
+    timeline += [paused(t, **off) for t in range(230, 600, 10)]
+
+    decisions, after = run(SETTINGS, timeline, target_paused())
+
+    assert commands(decisions, timeline) == [(10, False)]
+    assert (after.pause_request, after.resume_on_at) == (None, None)
+
+
+def test_resume_is_sent_when_the_switch_is_readable_again():
+    off = {"to_target": False}
+    timeline = [paused(10, **off)]
+    timeline += [paused(t, allowed=None, **off) for t in range(20, 3610, 10)]
+    timeline += [paused(t, **off) for t in range(3610, 3740, 10)]
+    timeline += [paused(t, allowed=True, **off) for t in range(3740, 3800, 10)]
+    timeline += [paused(t, **off) for t in range(3800, 5000, 10)]
+
+    decisions, _ = run(SETTINGS, timeline, target_paused())
+
+    # Until the switch reads "on" it is taken for the same pause. The window of
+    # that "on" lasts from 3740 to 3860 and ends just after one more resume.
+    assert commands(decisions, timeline) == [
+        (10, False),
+        (3610, False),
+        (3730, False),
+        (3850, False),
+    ]
+
+
+def test_resume_repeated_with_a_car_outlives_an_unknown_switch():
+    timeline = [paused(10, connected=False), paused(130)]
+    timeline += [paused(t, allowed=None) for t in (140, 250, 600)] + [paused(610)]
+
+    decisions, _ = run(SETTINGS, timeline, target_paused())
+
+    assert commands(decisions, timeline) == [(10, False), (130, False), (610, False)]
+
+
+def test_new_pause_starts_the_next_resume_afresh():
+    off = {"to_target": False}
+    timeline = [paused(10, **off), car(20, allowed=True, **off)]
+    timeline += [car(30, soc=80, allowed=True), paused(40, soc=80)]
+    timeline += [paused(t, **off) for t in (50, 170, 290)]
+
+    decisions, _ = run(SETTINGS, timeline, target_paused())
+
+    assert commands(decisions, timeline) == [
+        (10, False),
+        (30, True),
+        (50, False),
+        (170, False),
+        (290, False),
+    ]
+
+
 def test_removing_the_pause_switch_clears_pauses():
     decisions, after = run(Settings(), [car(10)], overload_paused())
 
@@ -577,12 +699,12 @@ def test_resume_is_repeated_after_a_flip(back_at, repeated_at):
 def test_resume_is_done_after_the_switch_held():
     off = {"to_target": False}
     timeline = [paused(10, **off)]
-    timeline += [car(t, allowed=True, **off) for t in (100, 219)]
-    timeline += [paused(230, **off)]
+    timeline += [car(t, allowed=True, **off) for t in (100, 210)]
+    timeline += [paused(219, **off)]
     decisions, _ = run(SETTINGS, timeline, target_paused())
-    assert commands(decisions, timeline) == [(10, False), (230, False)]
+    assert commands(decisions, timeline) == [(10, False), (219, False)]
 
-    timeline[2] = car(220, allowed=True, **off)
+    timeline[3] = paused(220, **off)
     decisions, _ = run(SETTINGS, timeline, target_paused())
     assert commands(decisions, timeline) == [(10, False)]
 

@@ -53,9 +53,9 @@ its own minimum and maximum.
   after Home Assistant starts), the charger is set to its minimum and a
   `no_data` event fires. With a power sensor configured, a
   missing power reading during charging counts too.
-- While no car is connected the charger is held at its minimum, so every charge
-  starts from there. A limit set by hand in that time is set back. The limit then
-  rises by the rules above.
+- While no car is connected the charger is held at its minimum. A limit set by
+  hand in that time is set back. After plugging in, the limit rises by the rules
+  above. That can happen soon, as the 60 and 120 seconds also run without a car.
 
 **Overload pause.** If the charger is charging, has been at its minimum for
 30 seconds, and a phase has been above the limit for at least 15 seconds,
@@ -72,11 +72,15 @@ it is switched back on once the main state of charge sensor shows 99.5 % or
 more.
 
 Unplugging the car ends the integration's pauses. The charger is resumed if the
-pause switch reads "off" at that moment, and the command is repeated while the
-switch stays "off". If the switch is unavailable or still "on" when the car is
+pause switch reads "off" at that moment. If the switch is unavailable or still "on" when the car is
 unplugged, nothing is sent, then or later: if the charger turns out to be paused
-after that, turn the switch on yourself. A pause that someone else made is left
-alone.
+after that, turn the switch on yourself.
+
+A resume is repeated every 120 seconds until the pause switch has read "on". It
+is given up if the switch becomes unavailable while the car is unplugged. A
+pause that someone else made is left alone, with one exception: within about two
+minutes after the integration resumed the charger, it can be undone once, because
+it looks like a switch that briefly shows an old state.
 
 **Time window.** With "Use time window" on, "Dynamic limit" is switched on at the
 window start and off at the window end. The end only switches off what the start

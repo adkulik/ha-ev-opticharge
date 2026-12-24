@@ -79,8 +79,9 @@ class Memory:
     pause_request_at: float | None = None
     # The switch showed the other state since the request, so a match is an answer.
     pause_request_opposed: bool = False
-    # The car was unplugged during the resume request, which limits its life.
+    # The car was unplugged during the resume request, so an unknown switch ends it.
     resume_expires: bool = False
+    resume_on_at: float | None = None  # first "on" since the first resume request
     min_sent_at: float | None = None  # first sending of an unconfirmed minimum
     allowed_for: float = 0  # how long the pause switch has read "allowed"
     allowed_at: float | None = None  # last reading, if it was "allowed"
@@ -392,18 +393,27 @@ def _track_pause_switch(settings: Settings, r: Readings, m: Memory) -> Memory:
     return replace(m, paused_overload=False, paused_target=False, pause_request=None)
 
 
-def _track_resume_expiry(settings: Settings, r: Readings, m: Memory) -> Memory:
-    """Drop a resume request from an unplugged car that was not answered in time.
+def _track_resume(settings: Settings, r: Readings, m: Memory) -> Memory:
+    """Drop a resume request once an "off" may be a pause of someone else.
 
-    Kept any longer, it could end a pause that someone else makes later. While
-    the switch reads "off" it is still the same pause, so the resume is repeated.
+    Until the switch has read "on" it is still our pause, and the resume is
+    repeated. From the first "on" the request lasts one more read-back timeout,
+    for a switch that briefly shows an old state. If the car was unplugged and
+    the switch cannot be read, the request ends at its own timeout.
     """
     if m.pause_request is not False:
-        return replace(m, resume_expires=False)
-    expires = m.resume_expires or not r.connected
-    if expires and r.allowed is not False and _request_timed_out(settings, r, m):
-        return replace(m, pause_request=None, resume_expires=False)
-    return replace(m, resume_expires=expires)
+        return replace(m, resume_expires=False, resume_on_at=None)
+    if m.resume_on_at is None and r.allowed:
+        m = replace(m, resume_on_at=r.now)
+    m = replace(m, resume_expires=m.resume_expires or not r.connected)
+    if m.resume_on_at is not None:
+        ended = r.now - m.resume_on_at >= settings.readback_timeout
+    else:
+        unknown = r.allowed is None
+        ended = m.resume_expires and unknown and _request_timed_out(settings, r, m)
+    if ended:
+        return replace(m, pause_request=None, resume_expires=False, resume_on_at=None)
+    return m
 
 
 def _overload_pause(settings: Settings, r: Readings, m: Memory) -> bool:
@@ -446,7 +456,7 @@ def _update_pause(
         return None, [], replace(m, allowed_at=None)
 
     m = _track_pause_switch(settings, r, m)
-    m = _track_resume_expiry(settings, r, m)
+    m = _track_resume(settings, r, m)
     was_paused = m.paused_overload or m.paused_target
     if r.allowed is False and not was_paused and m.pause_request is None:
         return None, [], m  # paused by someone else
@@ -479,7 +489,9 @@ def _update_pause(
         pause_request=pause,
         pause_request_at=r.now,
         pause_request_opposed=r.allowed == pause,
-        resume_expires=not pause and (m.resume_expires or not r.connected),
+        resume_expires=not pause and not r.connected,
+        # Kept when a resume is repeated, so that the time is not extended.
+        resume_on_at=None if pause else m.resume_on_at,
         allowed_for=0,
     )
     return pause, events, m

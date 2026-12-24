@@ -45,6 +45,7 @@ MEMORY_OF_ENTITY = {
         "pause_request_at",
         "pause_request_opposed",
         "resume_expires",
+        "resume_on_at",
         "allowed_for",
         "allowed_at",
     },

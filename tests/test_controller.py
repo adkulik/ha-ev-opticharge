@@ -343,6 +343,27 @@ async def test_pause_by_someone_else_after_unplugging_is_not_resumed(home):
     assert status(entry) == "monitoring"
 
 
+async def test_pause_by_someone_else_soon_after_a_resume_is_resumed_once(home):
+    home.set(SOC, 80)
+    await home.setup(WITH_STATUS, WITH_PAUSE, WITH_SOC)
+    assert len(home.pause_calls) == 1
+    home.set(PAUSE, "off")
+    home.set(STATUS, "idle")
+    await home.advance(10)
+    assert len(home.resume_calls) == 1
+
+    home.set(PAUSE, "on")
+    await home.advance(80)
+    home.set(PAUSE, "off")  # by someone else
+    await home.advance(40)
+    assert len(home.resume_calls) == 2
+    home.set(PAUSE, "on")
+    await home.advance(60)
+    home.set(PAUSE, "off")
+    await home.advance(600)
+    assert len(home.resume_calls) == 2
+
+
 async def test_missing_state_of_charge_does_not_pause(home):
     await home.setup(WITH_STATUS, WITH_PAUSE, WITH_SOC)
     home.set(SOC, "unavailable")

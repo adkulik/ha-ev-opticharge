@@ -196,16 +196,22 @@ no reason remains.
    charger reports no limit, a minimum that was sent counts at once. The
    overload pause also needs the car to be charging.
 3. Unplugging ends this integration's pauses. If the pause switch reads "off" at
-   that moment the charger is resumed, and the command is repeated each 120 s
-   while the switch still reads "off". If the switch reads "on" or is unknown,
-   nothing is sent or remembered. A resume request that is pending when the car
-   is unplugged expires after 120 s once the switch does not read "off", even if
-   a car is connected again by then. Otherwise it could end a pause that someone
-   else makes later.
+   that moment the charger is resumed; if it reads "on" or is unknown, nothing
+   is sent or remembered. One rule holds for every resume request, with or
+   without a car:
+   - Until the switch has read "on" since the request, the pause is still ours
+     and the resume is repeated every 120 s while the switch reads "off".
+   - From the first "on" the request lasts 120 s more. An "off" within that time
+     may be answered with a repeated resume, at most once. After it the request is
+     dropped whatever the switch reads, and an "off" is someone else's pause.
+   - If the switch is unknown and has not read "on", the request is kept and one
+     resume is sent when the switch reads "off" again. If the car was unplugged
+     during the request, it is dropped after 120 s instead.
+   - A new pause of this integration clears the request.
 4. A target pause resumes when the state of charge is at least 1 point below
    the target, or when "Charge to target" is switched off.
 5. A pause stays this integration's until the pause switch has read "on"
-   continuously for 120 s; a resume counts as done on the same condition.
+   continuously for 120 s. When a resume request ends is in item 3.
 6. Time window: equal start and end is an empty window; gaps over 12 hours
    change nothing; a limit switched on by hand is not switched off by the
    window.

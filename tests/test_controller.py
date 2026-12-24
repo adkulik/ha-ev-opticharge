@@ -88,14 +88,14 @@ async def test_power_that_no_longer_reports_is_not_used_for_a_raise(home):
     home.set(POWER, 3680)
     home.currents(20, 3)
     await home.advance(30)
-    assert home.limits == [12]
-    home.set(LIMIT, 12)
+    assert home.limits == [6]
+    home.set(LIMIT, 6)
     home.currents(9, 9)
     await home.advance(200)
-    assert home.limits == [12]
+    assert home.limits == [6]
     # The same value reported again is a new reading.
     await home.advance(10, sensor__charger_power=3680)
-    assert home.limits == [12, 15]
+    assert home.limits == [6, 15]
 
 
 async def test_power_in_kilowatts_is_converted(home):
@@ -138,13 +138,45 @@ async def test_limit_that_is_not_applied_is_sent_again(home):
     assert home.events == ["limit_not_applied"]
 
 
-async def test_nothing_is_sent_without_a_car(home):
+async def test_charger_is_held_at_the_minimum_without_a_car(home):
     entry = await home.setup(WITH_STATUS)
     home.set(STATUS, "idle")
-    home.currents(20, 3)
-    await home.advance(120)
-    assert home.limits == []
+    await home.advance(10)
+    assert home.limits == [6]
+    home.set(LIMIT, 6)
+    await home.advance(300)
+    assert home.limits == [6]
     assert status(entry) == "waiting"
+
+
+async def set_clock_back(home, entry, seconds):
+    """Set the clock back by half an hour and run for some time.
+
+    The controller is called directly, as the frozen clock also drives the timer.
+    """
+    home.freezer.tick(-1800)
+    for _ in range(seconds // 10):
+        home.freezer.tick(10)
+        await entry.runtime_data.async_set()
+    await home.hass.async_block_till_done()
+
+
+async def test_clock_set_back_does_not_hold_up_the_regulation(home):
+    entry = await home.setup(WITH_STATUS)
+    home.currents(20, 3)
+    await home.advance(10)
+    assert home.limits == []
+    await set_clock_back(home, entry, 30)
+    assert home.limits == [12]
+
+
+async def test_clock_set_back_does_not_hold_up_a_pause(home):
+    home.set(LIMIT, 6)
+    entry = await home.setup(WITH_STATUS, WITH_PAUSE)
+    home.currents(20, 3)
+    await home.advance(20)
+    await set_clock_back(home, entry, 40)
+    assert len(home.pause_calls) == 1
 
 
 # Missing data
@@ -188,11 +220,14 @@ async def test_unavailable_status_keeps_the_last_known_one(home):
     await home.advance(30)
     assert home.limits == [12]
 
+    home.set(LIMIT, 12)
     home.set(STATUS, "idle")
     await home.advance(10)
+    home.set(LIMIT, 6)
     home.set(STATUS, "unknown")
-    await home.advance(120)
-    assert home.limits == [12]
+    home.currents(3, 3)
+    await home.advance(300)
+    assert home.limits == [12, 6]
     assert status(entry) == "waiting"
 
 
@@ -287,6 +322,25 @@ async def test_estimated_state_of_charge_pauses(home):
     home.set(SOC_ESTIMATE, 80.4)
     await home.advance(10)
     assert len(home.pause_calls) == 1
+
+
+async def test_pause_by_someone_else_after_unplugging_is_not_resumed(home):
+    home.set(SOC, 80)
+    entry = await home.setup(WITH_STATUS, WITH_PAUSE, WITH_SOC)
+    assert len(home.pause_calls) == 1
+    home.set(PAUSE, "off")
+    home.set(STATUS, "connected")
+    await home.advance(10)
+
+    home.set(PAUSE, "unavailable")
+    home.set(STATUS, "idle")
+    await home.advance(3600)
+    home.set(SOC, 50)
+    home.set(PAUSE, "off")
+    home.set(STATUS, "connected")
+    await home.advance(600)
+    assert home.resume_calls == []
+    assert status(entry) == "monitoring"
 
 
 async def test_missing_state_of_charge_does_not_pause(home):

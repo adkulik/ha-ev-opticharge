@@ -79,6 +79,8 @@ class Memory:
     pause_request_at: float | None = None
     # The switch showed the other state since the request, so a match is an answer.
     pause_request_opposed: bool = False
+    # The car was unplugged during the resume request, which limits its life.
+    resume_expires: bool = False
     min_sent_at: float | None = None  # first sending of an unconfirmed minimum
     allowed_for: float = 0  # how long the pause switch has read "allowed"
     allowed_at: float | None = None  # last reading, if it was "allowed"
@@ -227,7 +229,8 @@ def _power_is_fresh(settings: Settings, r: Readings, m: Memory) -> bool:
     """
     if not (settings.has_power and r.charging):
         return True
-    if r.power_at is None:
+    # After the clock was set back a reading's age is not known.
+    if r.power_at is None or r.power_at > r.now:
         return False
     if m.set_value is None:
         return True
@@ -248,7 +251,12 @@ def _minimum(settings: Settings, r: Readings, m: Memory) -> int | None:
 
 
 def _reduced(settings: Settings, r: Readings, m: Memory) -> int | None:
-    """Return the lower limit for a lasting overload, None if there is none to send."""
+    """Return the lower limit for a lasting overload, None if there is none to send.
+
+    The excess comes off the limit. The target can only lower it further, which
+    matters when the car draws less than its limit: taking the excess off has no
+    effect then. So it does no harm if the target rests on an old power reading.
+    """
     expired = m.set_at is not None and r.now - m.set_at >= settings.readback_timeout
     if expired and _unapplied(r, m):
         return settings.charger_min  # the reported limit cannot be relied on
@@ -261,6 +269,8 @@ def _reduced(settings: Settings, r: Readings, m: Memory) -> int | None:
     if base is None:
         return settings.charger_min
     lowered = base - ceil(_excess(settings, r))
+    if m.wanted is not None:
+        lowered = min(lowered, m.wanted)
     lowered = min(max(lowered, settings.charger_min), settings.charger_max)
     # Sending the same or a higher value again would only restart the read-back.
     current = m.set_value if _unapplied(r, m) else base
@@ -382,6 +392,20 @@ def _track_pause_switch(settings: Settings, r: Readings, m: Memory) -> Memory:
     return replace(m, paused_overload=False, paused_target=False, pause_request=None)
 
 
+def _track_resume_expiry(settings: Settings, r: Readings, m: Memory) -> Memory:
+    """Drop a resume request from an unplugged car that was not answered in time.
+
+    Kept any longer, it could end a pause that someone else makes later. While
+    the switch reads "off" it is still the same pause, so the resume is repeated.
+    """
+    if m.pause_request is not False:
+        return replace(m, resume_expires=False)
+    expires = m.resume_expires or not r.connected
+    if expires and r.allowed is not False and _request_timed_out(settings, r, m):
+        return replace(m, pause_request=None, resume_expires=False)
+    return replace(m, resume_expires=expires)
+
+
 def _overload_pause(settings: Settings, r: Readings, m: Memory) -> bool:
     """Return whether the charger has to be paused for an overload."""
     if m.paused_overload:
@@ -422,6 +446,7 @@ def _update_pause(
         return None, [], replace(m, allowed_at=None)
 
     m = _track_pause_switch(settings, r, m)
+    m = _track_resume_expiry(settings, r, m)
     was_paused = m.paused_overload or m.paused_target
     if r.allowed is False and not was_paused and m.pause_request is None:
         return None, [], m  # paused by someone else
@@ -446,16 +471,17 @@ def _update_pause(
     )
     if pause == was_paused and not unanswered:
         return None, events, m
+    if not r.connected and r.allowed is not False:
+        # Nothing to resume that is known to be ours, now or later.
+        return None, events, replace(m, pause_request=None)
     m = replace(
         m,
         pause_request=pause,
         pause_request_at=r.now,
         pause_request_opposed=r.allowed == pause,
+        resume_expires=not pause and (m.resume_expires or not r.connected),
         allowed_for=0,
     )
-    if not r.connected and r.allowed is not False:
-        # Nothing to resume yet; the retry handles a pause that still lands.
-        return None, events, m
     return pause, events, m
 
 
@@ -477,7 +503,8 @@ def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
         events.append("no_data" if m.no_data else "data_restored")
 
     by_hand = _changed_by_hand(r, m)
-    hold_minimum = not r.enabled or m.no_data
+    # Without a car too, so that the next one starts from the minimum.
+    hold_minimum = not r.enabled or m.no_data or not r.connected
     if by_hand and not hold_minimum:
         m = replace(m, set_value=_reported_limit(r), set_at=r.now, confirmed_at=r.now)
     if r.limit is not None:
@@ -490,9 +517,7 @@ def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
     timed_out = unapplied and r.now - m.set_at >= settings.readback_timeout
 
     value = None
-    if not r.connected:
-        pass
-    elif hold_minimum:
+    if hold_minimum:
         value = _minimum(settings, r, m)
     else:
         if lasting:

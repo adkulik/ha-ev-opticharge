@@ -24,7 +24,7 @@ _LOGGER = logging.getLogger(__name__)
 STORAGE_VERSION = 1
 
 # Timers of something that lasts without a break. They start over after a
-# restart, because nothing is known about the time in between.
+# restart or when the clock is set back, because the time in between is unknown.
 CONTINUOUS_TIMERS = (
     "over_since",
     "at_min_since",
@@ -44,6 +44,7 @@ MEMORY_OF_ENTITY = {
         "pause_request",
         "pause_request_at",
         "pause_request_opposed",
+        "resume_expires",
         "allowed_for",
         "allowed_at",
     },
@@ -111,14 +112,27 @@ def _fits(value: Any, kind: Any) -> bool:
     return type(value) in kinds
 
 
+def restart_timers(memory: Memory, now: float) -> Memory:
+    """Return the memory in a form that fits the time it is now.
+
+    A time in the future becomes now, so that the waiting time it stands for
+    starts over, and so do the timers of what lasts without a break.
+    """
+    clamped = {}
+    for field in fields(Memory):
+        value = getattr(memory, field.name)
+        if field.name.endswith(("_at", "_since")) and value is not None:
+            clamped[field.name] = min(value, now)
+    return replace(memory, **{**clamped, **dict.fromkeys(CONTINUOUS_TIMERS)})
+
+
 def restore_memory(
     stored: dict[str, Any], options: Mapping[str, Any], now: float
 ) -> Memory:
     """Return the stored memory in a form that the core can continue with.
 
     What it says about an entity that is not configured any more is dropped.
-    A time that is missing or in the future becomes now, so that the waiting
-    time it stands for starts over.
+    A time that is missing becomes now, like one in the future.
     """
     data = _stored_memory(stored)
     for key, names in MEMORY_OF_ENTITY.items():
@@ -129,10 +143,7 @@ def restore_memory(
         for field in fields(Memory)
         if field.name in data and _fits(data[field.name], field.type)
     }
-    for name, value in values.items():
-        if name.endswith(("_at", "_since")) and value is not None:
-            values[name] = min(value, now)
-    memory = replace(Memory(**values), **dict.fromkeys(CONTINUOUS_TIMERS))
+    memory = restart_timers(Memory(**values), now)
 
     if memory.set_value is not None and memory.set_at is None:
         memory = replace(memory, set_at=now)

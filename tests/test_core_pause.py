@@ -227,7 +227,7 @@ def test_room_ignores_float_noise():
 )
 def test_disconnecting_ends_the_pause_and_resumes(flags):
     timeline = [paused(t, connected=False) for t in (10, 20, 129, 130)]
-    timeline += [at(t, connected=False, allowed=True) for t in (140, 400)]
+    timeline += [at(t, limit=6, connected=False, allowed=True) for t in (140, 400)]
 
     decisions, after = run(SETTINGS, timeline, overload_paused(**flags))
 
@@ -254,13 +254,52 @@ def test_lost_resume_is_requested_again_after_disconnecting():
     assert commands(decisions, timeline) == [(10, False), (130, False)]
 
 
-def test_pause_landing_after_disconnecting_is_resumed():
+@pytest.mark.parametrize("allowed", [None, True], ids=["unknown", "on"])
+@pytest.mark.parametrize("memory", [target_paused, overload_paused])
+def test_disconnecting_with_the_switch_not_off_remembers_no_resume(memory, allowed):
+    timeline = [
+        at(t, limit=6, connected=False, allowed=allowed) for t in (10, 200, 3600)
+    ]
+    # Someone else's pause, seen without and then with a car.
+    timeline += [paused(t, connected=t > 3700) for t in range(3610, 4300, 10)]
+
+    decisions, after = run(SETTINGS, timeline, memory())
+
+    assert commands(decisions, timeline) == []
+    assert all_events(decisions) == []
+    assert not (after.paused_overload or after.paused_target)
+    assert after.pause_request is None
+
+
+def test_pause_landing_after_disconnecting_is_left_alone():
     timeline = [car(0, soc=80, allowed=True), at(10, connected=False, allowed=True)]
-    timeline += [paused(t, connected=False) for t in (90, 129, 130)]
+    timeline += [paused(t, connected=False) for t in (90, 129, 130, 300)]
 
     decisions, _ = run(SETTINGS, timeline)
 
-    assert commands(decisions, timeline) == [(0, True), (130, False)]
+    assert commands(decisions, timeline) == [(0, True)]
+
+
+@pytest.mark.parametrize("allowed", [None, True], ids=["unknown", "on"])
+@pytest.mark.parametrize("back", [False, True], ids=["unplugged", "plugged-in-again"])
+def test_pending_resume_expires_after_disconnecting(back, allowed):
+    timeline = [paused(10, to_target=False), at(20, connected=False, allowed=allowed)]
+    timeline += [at(t, connected=back, allowed=allowed) for t in (30, 129, 130)]
+    timeline += [paused(t, connected=back) for t in range(140, 600, 10)]
+
+    decisions, _ = run(SETTINGS, timeline, target_paused())
+
+    assert commands(decisions, timeline) == [(10, False)]
+
+
+def test_resume_sent_at_the_disconnect_expires_after_a_quick_return():
+    timeline = [paused(10, connected=False)]
+    timeline += [at(t, allowed=None) for t in (20, 130)]
+    timeline += [paused(t) for t in range(140, 600, 10)]
+
+    decisions, _ = run(SETTINGS, timeline, target_paused())
+
+    assert commands(decisions, timeline) == [(10, False)]
 
 
 def test_removing_the_pause_switch_clears_pauses():
@@ -509,13 +548,13 @@ def test_pause_is_still_ours_after_a_flip(memory, later, resumed_at, charging):
     assert "target_reached" not in all_events(decisions)
 
 
-def test_pause_is_still_ours_when_unplugged_during_a_flip():
+def test_pause_is_given_up_when_unplugged_during_a_flip():
     timeline = [at(20, connected=False, allowed=True)]
     timeline += [paused(t, connected=False) for t in (30, 139, 140)]
 
     decisions, _ = run(SETTINGS, timeline, target_paused())
 
-    assert commands(decisions, timeline) == [(140, False)]
+    assert commands(decisions, timeline) == []
 
 
 @pytest.mark.parametrize(

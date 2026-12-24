@@ -37,6 +37,7 @@ from .storage import (
     UNSAVED_MEMORY,
     async_load_stored,
     entry_store,
+    restart_timers,
     restore_memory,
     restore_values,
     switch_with_pause,
@@ -68,6 +69,7 @@ class Controller:
         self._reader = SourceReader(hass, self._options)
         self._store = entry_store(hass, entry.entry_id)
         self._memory = Memory()
+        self._updated_at: float | None = None
         self._saved: dict[str, Any] | None = None
         self._cancel_tick: CALLBACK_TYPE | None = None
         self._logged_failures: set[tuple[str, type[Exception]]] = set()
@@ -124,8 +126,13 @@ class Controller:
     def _update(self) -> None:
         """Take a decision on the current states and apply it."""
         self._check_window()
+        now = dt_util.utcnow().timestamp()
+        if self._updated_at is not None and now < self._updated_at:
+            # The clock was set back; times in the future would hold up reactions.
+            self._memory = restart_timers(self._memory, now)
+        self._updated_at = now
         readings = self._reader.read(
-            dt_util.utcnow().timestamp(),
+            now,
             enabled=self.enabled,
             to_target=self.to_target,
             target_soc=self.target_soc,

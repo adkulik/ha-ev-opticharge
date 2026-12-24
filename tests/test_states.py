@@ -3,7 +3,6 @@
 from unittest.mock import patch
 
 import pytest
-
 from pytest_homeassistant_custom_component.components.recorder.common import (
     async_wait_recording_done,
 )

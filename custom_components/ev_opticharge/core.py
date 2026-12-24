@@ -8,6 +8,8 @@ DEFAULT_VOLTAGE = 230.0
 MIN_PLAUSIBLE_VOLTAGE = 100.0
 # Measured state of charge from which the battery counts as full.
 FULL_SOC = 99.5
+# How far, in percentage points, it has to drop to end a target pause.
+TARGET_HYSTERESIS = 1.0
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,7 @@ class Memory:
     pause_request_at: float | None = None
     # The switch showed the other state since the request, so a match is an answer.
     pause_request_opposed: bool = False
+    min_sent_at: float | None = None  # first sending of an unconfirmed minimum
 
 
 @dataclass(frozen=True)
@@ -294,12 +297,31 @@ def _towards_target(settings: Settings, r: Readings, m: Memory) -> int | None:
     return m.wanted
 
 
+def _track_minimum(settings: Settings, r: Readings, m: Memory) -> Memory:
+    """Update since when a minimum that was sent is waiting for confirmation.
+
+    Unlike set_at this does not restart each time the minimum is sent again.
+    """
+    reported = _reported_limit(r)
+    confirmed = reported is not None and reported <= settings.charger_min
+    if m.set_value != settings.charger_min or confirmed:
+        return replace(m, min_sent_at=None)
+    if m.min_sent_at is None:
+        return replace(m, min_sent_at=m.set_at)
+    return m
+
+
 def _at_minimum(settings: Settings, r: Readings, m: Memory) -> bool:
     """Return whether the charger's limit cannot be lowered any further."""
     reported = _reported_limit(r)
     if reported is None:
         return m.set_value == settings.charger_min
-    return reported <= settings.charger_min
+    if reported <= settings.charger_min:
+        return True
+    # A charger that never confirms the minimum has no lower limit to offer.
+    return (
+        m.min_sent_at is not None and r.now - m.min_sent_at >= settings.readback_timeout
+    )
 
 
 def _has_room(settings: Settings, r: Readings) -> bool:
@@ -311,6 +333,7 @@ def _has_room(settings: Settings, r: Readings) -> bool:
 
 def _track_pause_times(settings: Settings, r: Readings, m: Memory) -> Memory:
     """Update since when the charger is at its minimum and since when it has room."""
+    m = _track_minimum(settings, r, m)
     at_min_since = free_since = None
     if _at_minimum(settings, r, m):
         at_min_since = r.now if m.at_min_since is None else m.at_min_since
@@ -352,6 +375,7 @@ def _overload_pause(settings: Settings, r: Readings, m: Memory) -> bool:
     return (
         r.charging
         and _excess(settings, r) > 0
+        and r.now - m.over_since >= settings.overload_delay
         and m.at_min_since is not None
         and r.now - m.at_min_since >= settings.min_before_pause
     )
@@ -364,8 +388,10 @@ def _target_pause(r: Readings, m: Memory) -> bool:
     known = [soc for soc in (r.soc, r.soc_estimate) if soc is not None]
     if not known:
         return m.paused_target
+    if m.paused_target:
+        return max(known) > r.target_soc - TARGET_HYSTERESIS
     charging = r.charging if r.car_charging is None else r.car_charging
-    return (m.paused_target or charging) and max(known) >= r.target_soc
+    return charging and max(known) >= r.target_soc
 
 
 def _update_pause(
@@ -373,7 +399,7 @@ def _update_pause(
 ) -> tuple[bool | None, list[str], Memory]:
     """Return the pause command to send, the events and the new memory."""
     m = _track_pause_times(settings, r, m)
-    if not (r.connected and settings.has_pause):
+    if not settings.has_pause:
         m = replace(m, paused_overload=False, paused_target=False, pause_request=None)
         return None, [], m
 
@@ -383,12 +409,13 @@ def _update_pause(
         return None, [], m  # paused by someone else
 
     events = []
-    for_overload = _overload_pause(settings, r, m)
+    for_overload = r.connected and _overload_pause(settings, r, m)
     if for_overload != m.paused_overload:
-        events.append("overload_paused" if for_overload else "overload_resumed")
+        if r.connected:
+            events.append("overload_paused" if for_overload else "overload_resumed")
         paused_at = r.now if for_overload else None
         m = replace(m, paused_overload=for_overload, paused_overload_at=paused_at)
-    for_target = _target_pause(r, m)
+    for_target = r.connected and _target_pause(r, m)
     if for_target and not m.paused_target:
         events.append("target_reached")
     m = replace(m, paused_target=for_target)
@@ -407,6 +434,9 @@ def _update_pause(
         pause_request_at=r.now,
         pause_request_opposed=r.allowed == pause,
     )
+    if not r.connected and r.allowed is not False:
+        # Nothing to resume yet; the retry handles a pause that still lands.
+        return None, events, m
     return pause, events, m
 
 

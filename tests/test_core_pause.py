@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from custom_components.ev_opticharge.core import Settings
+from custom_components.ev_opticharge.core import Memory, Settings
 from tests.helpers import at, events, limits, run
 
 SETTINGS = Settings(has_pause=True)
@@ -108,9 +108,37 @@ def test_no_overload_pause(readings):
 
 
 def test_time_at_minimum_counts_without_an_overload():
-    decisions, _ = run(SETTINGS, [car(0), car(29, OVER), car(30, OVER)])
+    decisions, _ = run(SETTINGS, [car(0), *(car(t, OVER) for t in (15, 29, 30))])
 
-    assert pauses(decisions) == [None, None, True]
+    assert pauses(decisions) == [None, None, None, True]
+
+
+def test_overload_pause_needs_a_lasting_overload():
+    timeline = [car(0), car(60, OVER), car(70), car(80, OVER), car(94, OVER)]
+
+    decisions, _ = run(SETTINGS, [*timeline, car(95, OVER)])
+
+    assert pauses(decisions) == [None] * 5 + [True]
+
+
+def test_minimum_that_is_never_confirmed_counts_after_the_timeout():
+    timeline = [car(t, OVER, 16) for t in range(0, 401, 5)]
+
+    decisions, _ = run(SETTINGS, timeline)
+
+    sent = [(r.now, d.set_limit) for r, d in zip(timeline, decisions) if d.set_limit]
+    assert sent == [(15, 13), (135, 6), (255, 6), (375, 6)]
+    assert commands(decisions, timeline) == [(285, True)]
+
+
+def test_limit_that_left_a_confirmed_minimum_is_lowered_before_a_pause():
+    timeline = [car(t, enabled=False) for t in (0, 300)]
+    timeline += [car(t, OVER, 16, enabled=False) for t in range(310, 471, 10)]
+
+    decisions, _ = run(SETTINGS, timeline, Memory(set_value=6, set_at=-300))
+
+    assert limits(decisions)[2] == 6
+    assert commands(decisions, timeline) == [(460, True)]
 
 
 def test_time_at_minimum_restarts_when_the_limit_leaves_it():
@@ -189,16 +217,50 @@ def test_room_ignores_float_noise():
     assert pauses(decisions) == [None, False]
 
 
-def test_disconnecting_clears_pauses_without_a_command():
-    memory = overload_paused(paused_target=True)
-    timeline = [paused(10, connected=False), paused(300), paused(600)]
+@pytest.mark.parametrize(
+    "flags",
+    [
+        pytest.param({}, id="overload"),
+        pytest.param({"paused_overload": False, "paused_target": True}, id="target"),
+        pytest.param({"paused_target": True}, id="both"),
+    ],
+)
+def test_disconnecting_ends_the_pause_and_resumes(flags):
+    timeline = [paused(t, connected=False) for t in (10, 20, 129, 130)]
+    timeline += [at(t, connected=False, allowed=True) for t in (140, 400)]
 
-    decisions, after = run(SETTINGS, timeline, memory)
+    decisions, after = run(SETTINGS, timeline, overload_paused(**flags))
 
-    assert pauses(decisions) == [None] * 3
-    assert events(decisions) == [()] * 3
-    assert statuses(decisions) == ["waiting", "monitoring", "monitoring"]
+    assert commands(decisions, timeline) == [(10, False), (130, False)]
+    assert all_events(decisions) == []
+    assert set(statuses(decisions)) == {"waiting"}
     assert not (after.paused_overload or after.paused_target)
+
+
+def test_disconnecting_leaves_a_foreign_pause():
+    timeline = [paused(t, connected=t < 10) for t in (0, 10, 200)]
+
+    decisions, _ = run(SETTINGS, timeline)
+
+    assert commands(decisions, timeline) == []
+
+
+def test_lost_resume_is_requested_again_after_disconnecting():
+    timeline = [paused(10, to_target=False)]
+    timeline += [paused(t, connected=False) for t in (20, 129, 130)]
+
+    decisions, _ = run(SETTINGS, timeline, target_paused())
+
+    assert commands(decisions, timeline) == [(10, False), (130, False)]
+
+
+def test_pause_landing_after_disconnecting_is_resumed():
+    timeline = [car(0, soc=80, allowed=True), at(10, connected=False, allowed=True)]
+    timeline += [paused(t, connected=False) for t in (90, 129, 130)]
+
+    decisions, _ = run(SETTINGS, timeline)
+
+    assert commands(decisions, timeline) == [(0, True), (130, False)]
 
 
 def test_removing_the_pause_switch_clears_pauses():
@@ -285,6 +347,23 @@ def test_target_pause_resumes(change):
     assert not memory.paused_target
 
 
+@pytest.mark.parametrize(
+    ("readings", "expected"),
+    [
+        pytest.param({"soc": 79.1}, None, id="less-than-a-point-below"),
+        pytest.param({"soc": 79}, False, id="a-point-below"),
+        pytest.param({"soc": 70, "soc_estimate": 79.5}, None, id="estimate-is-near"),
+    ],
+)
+def test_target_pause_has_hysteresis(readings, expected):
+    timeline = [paused(10, **readings), paused(20, soc=80)]
+
+    decisions, _ = run(SETTINGS, timeline, target_paused())
+
+    assert pauses(decisions) == [expected, None]
+    assert all_events(decisions) == []
+
+
 def test_target_pause_stays_when_soc_becomes_unknown():
     decisions, _ = run(SETTINGS, [paused(t) for t in (10, 600)], target_paused())
 
@@ -369,13 +448,13 @@ def test_pause_by_hand_after_a_resume_is_left_alone():
 
 
 def test_overload_after_a_resume_by_hand_pauses_again():
-    timeline = [car(t, OVER, allowed=True) for t in (60, 70)]
+    timeline = [car(t, OVER, allowed=True) for t in (60, 70, 75)]
 
     decisions, memory = run(SETTINGS, timeline, overload_paused())
 
-    assert commands(decisions, timeline) == [(60, True)]
+    assert commands(decisions, timeline) == [(75, True)]
     assert all_events(decisions) == ["overload_paused"]
-    assert memory.paused_overload_at == 60
+    assert memory.paused_overload_at == 75
 
 
 def test_resume_by_hand_ends_the_pause():
@@ -444,7 +523,7 @@ def test_pause_survives_an_earlier_resume_landing_late():
     assert statuses(decisions)[1:] == ["paused_target"] * 4
 
 
-def test_disconnecting_drops_an_unanswered_request():
+def test_disconnecting_before_the_pause_applies_sends_no_resume():
     timeline = [car(0, soc=80, allowed=True), car(10, connected=False, allowed=True)]
     timeline += [car(t, allowed=True) for t in (20, 200)]
 

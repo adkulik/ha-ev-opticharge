@@ -92,6 +92,8 @@ class Controller:
         # The load picture of the last decision, shown by the status sensor.
         self._version: str | None = None
         self._view_failed = False
+        # When the charger was last told to pause; not kept over a restart.
+        self._pause_sent_at: float | None = None
         self.view: dict[str, Any] = self._view(None)
         self.enabled = True
         self.to_target = True
@@ -116,7 +118,10 @@ class Controller:
         for name, value in restore_values(stored).items():
             setattr(self, name, value)
         self._reader.restore(*restore_learned(stored, self._options, now))
-        if not self.learned_states:
+        # Raised again, as Home Assistant keeps the issue only while it runs.
+        if self.learned_states:
+            self._raise_issue(self.learned_states[-1])
+        else:
             ir.async_delete_issue(self._hass, DOMAIN, self._issue_id)
         self._update()
         self._cancel_tick = async_track_time_interval(self._hass, self._tick, TICK)
@@ -200,10 +205,13 @@ class Controller:
         memory = self._memory
         readings = self._reader.read(
             now,
-            holds_pause=(
-                memory.paused_overload
+            # A resume that waits for its answer is no pause.
+            paused_at=(
+                self._pause_sent_at
+                if memory.paused_overload
                 or memory.paused_target
-                or memory.pause_request is not None
+                or memory.pause_request is True
+                else None
             ),
             enabled=self.enabled,
             to_target=self.to_target,
@@ -284,6 +292,18 @@ class Controller:
                 "state": state,
             },
         )
+        self._raise_issue(state)
+
+    @callback
+    def forget_learned(self) -> None:
+        """Forget the states that were learned as connected."""
+        self._reader.restore((), {})
+        ir.async_delete_issue(self._hass, DOMAIN, self._issue_id)
+        self._save_changes()
+
+    @callback
+    def _raise_issue(self, state: str) -> None:
+        """Show the repair issue that names a learned state."""
         ir.async_create_issue(
             self._hass,
             DOMAIN,
@@ -320,6 +340,8 @@ class Controller:
                 {ATTR_VALUE: decision.set_limit},
             )
         if decision.pause is not None:
+            if decision.pause:
+                self._pause_sent_at = dt_util.utcnow().timestamp()
             service = SERVICE_TURN_OFF if decision.pause else SERVICE_TURN_ON
             self._call(SWITCH_DOMAIN, service, self._options[CONF_PAUSE_SWITCH], {})
         for event in decision.events:

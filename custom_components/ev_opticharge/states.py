@@ -62,27 +62,29 @@ async def async_known_states(
 ) -> KnownStates:
     """Return what the sensor says it can show, shows, has shown and was set to."""
     state = hass.states.get(entity_id)
-    candidates: list[str] = []
+    own: list[str] = []
     current = None
     if state is not None:
         options = state.attributes.get("options")
         if isinstance(options, list):
-            candidates += [option for option in options if isinstance(option, str)]
+            own += [option for option in options if isinstance(option, str)]
         if state.state not in NOT_STATES:
             current = state.state
     if split_entity_id(entity_id)[0] == "binary_sensor":
-        candidates += [STATE_ON, STATE_OFF]
-    if current is not None:
-        candidates.append(current)
+        own += [STATE_ON, STATE_OFF]
     recorded = await _async_recorded_states(hass, entity_id)
-    candidates += recorded or []
-    candidates += saved
 
-    states = list(
-        dict.fromkeys(
-            text
-            for text in (item.strip() for item in candidates)
-            if text not in NOT_STATES
-        )
+    def tidy(texts: Iterable[str]) -> list[str]:
+        stripped = (text.strip() for text in texts)
+        return list(dict.fromkeys(text for text in stripped if text not in NOT_STATES))
+
+    # The present state and what was saved are always offered; the bound cuts
+    # what the sensor merely could show or once showed.
+    kept = tidy([*([current] if current else []), *saved])
+    others = [text for text in tidy([*own, *(recorded or [])]) if text not in kept]
+    room = max(MAX_STATES - len(kept), 0)
+    shown = set(others[:room]) | set(kept)
+    order = tidy([*own, *([current] if current else []), *(recorded or []), *saved])
+    return KnownStates(
+        [text for text in order if text in shown], current, recorded is not None
     )
-    return KnownStates(states[:MAX_STATES], current, recorded is not None)

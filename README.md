@@ -174,10 +174,15 @@ itself says it is charging. Filled in the same way.
 - There is a guard for when that state is missing all the same. If the same
   unlisted state follows the integration's own pause three times within
   30 minutes, it is treated as "car connected" from then on, and the pause
-  stays. Up to two needless resumes can happen before that. You are told by a
+  stays. Up to two needless resumes can happen before that. Only a state that
+  appears within 5 minutes of the pause counts, so unplugging the car later
+  during a pause is never taken for this. You are told by a
   `states_incomplete` event and by an entry under **Settings** > **Repairs**
-  that names the state; add it to the connected states to confirm. What was
-  learned is forgotten when the status sensor or its state lists change.
+  that names the state. If it is right, add the state to the connected states.
+  If the state really means that no car is connected, open the options and
+  save them unchanged: saving the options always forgets what was learned.
+  A charger that takes longer than 5 minutes to show its paused state, or that
+  repeats the cycle less often than three times in 30 minutes, is not caught.
 - A typed state has to match what the sensor reports exactly, including
   capitals (see Developer tools > States).
 - **The entry is identified by the limit entity's ID.** If you rename that

@@ -82,6 +82,8 @@ def _number(
 # (seconds) is taken to mean that the car is still connected.
 DOUBTS_TO_LEARN = 3
 DOUBT_WINDOW = 30 * 60
+# How long after a pause command a new charger state counts as its answer.
+PAUSE_ANSWER = 5 * 60
 
 
 class SourceReader:
@@ -109,10 +111,11 @@ class SourceReader:
         self.learned = learned
         self.doubts = doubts
 
-    def read(self, now: float, *, holds_pause: bool, **controls: Any) -> Readings:
+    def read(self, now: float, *, paused_at: float | None, **controls: Any) -> Readings:
         """Return a snapshot; controls are the fields the user sets.
 
-        holds_pause says whether this integration is pausing the charger.
+        paused_at is when this integration last told the charger to pause, if
+        that pause is still wanted; None if it is not pausing the charger.
         """
         self.newly_learned = None
         options = self._options
@@ -136,7 +139,7 @@ class SourceReader:
         power = self._state(CONF_POWER_SENSOR)
         power_w = _number(power, PowerConverter, UnitOfPower.WATT)
         connected, charging = self._read_charger_status(
-            currents, allowed, now, holds_pause
+            currents, allowed, now, paused_at
         )
         return Readings(
             now=now,
@@ -190,7 +193,7 @@ class SourceReader:
         currents: tuple[float | None, ...],
         allowed: bool | None,
         now: float,
-        holds_pause: bool,
+        paused_at: float | None,
     ) -> tuple[bool, bool]:
         """Return whether a car is connected and whether it is charging."""
         if CONF_STATUS_SENSOR not in self._options:
@@ -206,9 +209,12 @@ class SourceReader:
                 or status in self.learned
             )
             was_connected = self._charger_status is not None and self._charger_status[0]
+            # Only a state that comes soon after the pause is its answer; an
+            # unplugging hours into a pause is just that.
+            answers_pause = paused_at is not None and now - paused_at <= PAUSE_ANSWER
             if (
                 not connected
-                and holds_pause
+                and answers_pause
                 and was_connected
                 and status != self._status_text
             ):

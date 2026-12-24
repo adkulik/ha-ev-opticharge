@@ -99,3 +99,12 @@ async def test_the_list_is_bounded(hass):
     await async_wait_recording_done(hass)
     known = await async_known_states(hass, SENSOR)
     assert len(known.states) == MAX_STATES == 50
+
+
+async def test_the_bound_never_drops_the_present_or_the_saved_states(hass):
+    options = [f"state {number}" for number in range(60)]
+    hass.states.async_set(SENSOR, "Paused", {"options": options})
+    known = await async_known_states(hass, SENSOR, saved=["Charging"])
+    assert "Paused" in known.states
+    assert "Charging" in known.states
+    assert len(known.states) == MAX_STATES

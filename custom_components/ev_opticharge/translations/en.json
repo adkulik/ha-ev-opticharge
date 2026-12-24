@@ -219,7 +219,7 @@
   "issues": {
     "states_incomplete": {
       "title": "The charger showed a state that is not set up",
-      "description": "The charger showed \"{state}\" right after EV OptiCharge paused it, three times. It is now treated as \"car connected\", so that the pause is not taken for unplugging.\n\nTo confirm, open the integration's options and add \"{state}\" to the states meaning a car is connected."
+      "description": "The charger showed \"{state}\" right after EV OptiCharge paused it, three times. It is now treated as \"car connected\", so that the pause is not taken for unplugging.\n\nIf that is right, open the integration's options and add \"{state}\" to the states meaning a car is connected.\n\nIf \"{state}\" really means that no car is connected, open the integration's options and save them without changing anything: that forgets it."
     }
   }
 }

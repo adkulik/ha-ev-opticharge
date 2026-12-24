@@ -371,6 +371,10 @@ class EvOptiChargeOptionsFlow(_SettingsSteps, OptionsFlow):
 
     def _async_save(self, options: dict[str, Any]) -> ConfigFlowResult:
         """Save the options and keep the unique ID on the limit entity."""
+        # Saving is also the way to say that a learned state was learned wrongly.
+        controller = getattr(self.config_entry, "runtime_data", None)
+        if controller is not None:
+            controller.forget_learned()
         # In one update, so that the entry reloads only once.
         self.hass.config_entries.async_update_entry(
             self.config_entry,

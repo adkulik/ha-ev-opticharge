@@ -1,6 +1,7 @@
 """Tests of the guard against a pause that reads as unplugging."""
 
 import pytest
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
 
 from custom_components.ev_opticharge import const
@@ -186,4 +187,60 @@ async def test_removing_the_entry_removes_the_issue(hass, home):
     assert await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
 
+    assert issue(hass, entry) is None
+
+
+async def test_the_issue_is_raised_again_after_a_restart(hass, home):
+    entry = await home.setup(WITH_STATUS, WITH_PAUSE, WITH_SOC)
+    await Charger(home).run(1800)
+    # Home Assistant keeps such an issue only until it restarts.
+    ir.async_delete_issue(hass, const.DOMAIN, ISSUE.format(entry.entry_id))
+    assert issue(hass, entry) is None
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    found = issue(hass, entry)
+    assert found is not None
+    assert found.translation_placeholders == {"state": "suspended"}
+    assert len(incomplete_events(home)) == 1
+
+
+async def test_unplugging_long_after_the_pause_is_never_learned(hass, home):
+    entry = await home.setup(WITH_STATUS, WITH_PAUSE, WITH_SOC)
+    await home.advance(10)
+    home.set(PAUSE, "off")
+    home.set(STATUS, "connected")
+    await home.advance(600)
+
+    # A loose plug: out and in three times, with the pause still in place.
+    for _ in range(3):
+        home.set(STATUS, "available")
+        await home.advance(10)
+        home.set(STATUS, "connected")
+        await home.advance(10)
+
+    assert learned(entry) == ()
+    assert issue(hass, entry) is None
+
+
+async def test_saving_the_options_forgets_what_was_learned(hass, home):
+    entry = await home.setup(WITH_STATUS, WITH_PAUSE, WITH_SOC)
+    await Charger(home).run(1800)
+    assert learned(entry) == ("suspended",)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    while result["type"] is FlowResultType.FORM:
+        chosen = {
+            key.schema: key.description["suggested_value"]
+            for key in result["data_schema"].schema
+            if key.description and "suggested_value" in key.description
+        }
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], chosen
+        )
+    await hass.async_block_till_done()
+
+    assert learned(entry) == ()
     assert issue(hass, entry) is None

@@ -10,8 +10,10 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import Event, HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 
 from .card import async_register_card
+from .const import DOMAIN
 from .controller import Controller, EvOptiChargeConfigEntry
 from .storage import async_load_stored, entry_store, switch_with_pause
 
@@ -70,6 +72,7 @@ async def async_remove_entry(
     store = entry_store(hass, entry.entry_id)
     stored = await async_load_stored(store)
     await store.async_remove()
+    ir.async_delete_issue(hass, DOMAIN, f"states_incomplete_{entry.entry_id}")
     paused = switch_with_pause(stored, entry.options)
     if paused is None:
         return

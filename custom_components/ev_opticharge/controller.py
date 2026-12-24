@@ -18,6 +18,7 @@ from homeassistant.const import (
     SERVICE_TURN_ON,
 )
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.loader import async_get_integration
@@ -38,10 +39,12 @@ from .const import (
 from .core import Decision, Memory, Readings, phase_split, step, window_step
 from .readings import SourceReader, settings_from
 from .storage import (
+    LEARNED_ABOUT,
     UNSAVED_MEMORY,
     async_load_stored,
     entry_store,
     restart_timers,
+    restore_learned,
     restore_memory,
     restore_values,
     switch_with_pause,
@@ -89,6 +92,8 @@ class Controller:
         # The load picture of the last decision, shown by the status sensor.
         self._version: str | None = None
         self._view_failed = False
+        # When the charger was last told to pause; not kept over a restart.
+        self._pause_sent_at: float | None = None
         self.view: dict[str, Any] = self._view(None)
         self.enabled = True
         self.to_target = True
@@ -112,6 +117,12 @@ class Controller:
         self._memory = restore_memory(stored, self._options, now)
         for name, value in restore_values(stored).items():
             setattr(self, name, value)
+        self._reader.restore(*restore_learned(stored, self._options, now))
+        # Raised again, as Home Assistant keeps the issue only while it runs.
+        if self.learned_states:
+            self._raise_issue(self.learned_states[-1])
+        else:
+            ir.async_delete_issue(self._hass, DOMAIN, self._issue_id)
         self._update()
         self._cancel_tick = async_track_time_interval(self._hass, self._tick, TICK)
 
@@ -191,14 +202,25 @@ class Controller:
             # The clock was set back; times in the future would hold up reactions.
             self._memory = restart_timers(self._memory, now)
         self._updated_at = now
+        memory = self._memory
         readings = self._reader.read(
             now,
+            # A resume that waits for its answer is no pause.
+            paused_at=(
+                self._pause_sent_at
+                if memory.paused_overload
+                or memory.paused_target
+                or memory.pause_request is True
+                else None
+            ),
             enabled=self.enabled,
             to_target=self.to_target,
             target_soc=self.target_soc,
         )
         self.decision, self._memory = step(self._settings, readings, self._memory)
         self._apply(self.decision)
+        if self._reader.newly_learned is not None:
+            self._report_learned(self._reader.newly_learned)
         self._save_changes()
         # Last and guarded: showing must never hold up what was decided.
         try:
@@ -241,7 +263,56 @@ class Controller:
             CONF_PAUSE_SWITCH: self._options.get(CONF_PAUSE_SWITCH),
             CONF_LIMIT_ENTITY: self._options[CONF_LIMIT_ENTITY],
             "memory": asdict(self._memory),
+            # What the learned states are about, and those states.
+            **{key: self._options.get(key) for key in LEARNED_ABOUT},
+            "learned_states": list(self._reader.learned),
+            "doubtful_unplugs": {
+                state: list(times) for state, times in self._reader.doubts.items()
+            },
         }
+
+    @property
+    def learned_states(self) -> tuple[str, ...]:
+        """Return the states treated as connected without being configured so."""
+        return self._reader.learned
+
+    @property
+    def _issue_id(self) -> str:
+        """Return the ID of the repair issue about incomplete states."""
+        return f"states_incomplete_{self._entry.entry_id}"
+
+    @callback
+    def _report_learned(self, state: str) -> None:
+        """Tell the user that a state had to be learned as connected."""
+        self._hass.bus.async_fire(
+            EVENT,
+            {
+                "type": "states_incomplete",
+                "entry_id": self._entry.entry_id,
+                "state": state,
+            },
+        )
+        self._raise_issue(state)
+
+    @callback
+    def forget_learned(self) -> None:
+        """Forget the states that were learned as connected."""
+        self._reader.restore((), {})
+        ir.async_delete_issue(self._hass, DOMAIN, self._issue_id)
+        self._save_changes()
+
+    @callback
+    def _raise_issue(self, state: str) -> None:
+        """Show the repair issue that names a learned state."""
+        ir.async_create_issue(
+            self._hass,
+            DOMAIN,
+            self._issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="states_incomplete",
+            translation_placeholders={"state": state},
+        )
 
     @callback
     def _save_changes(self) -> None:
@@ -269,6 +340,8 @@ class Controller:
                 {ATTR_VALUE: decision.set_limit},
             )
         if decision.pause is not None:
+            if decision.pause:
+                self._pause_sent_at = dt_util.utcnow().timestamp()
             service = SERVICE_TURN_OFF if decision.pause else SERVICE_TURN_ON
             self._call(SWITCH_DOMAIN, service, self._options[CONF_PAUSE_SWITCH], {})
         for event in decision.events:

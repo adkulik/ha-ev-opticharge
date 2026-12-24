@@ -32,25 +32,41 @@
           "voltage_sensors": "Phase voltage sensors",
           "power_sensor": "Charger power sensor",
           "status_sensor": "Charger status sensor",
-          "connected_states": "States meaning a car is connected",
-          "charging_states": "States meaning the charger is charging",
           "pause_switch": "Charger pause switch",
           "soc_sensor": "State of charge sensor",
           "soc_estimate_sensor": "Estimated state of charge sensor",
-          "car_state_sensor": "Car charging state sensor",
-          "car_charging_states": "States meaning the car is charging"
+          "car_state_sensor": "Car charging state sensor"
         },
         "data_description": {
           "voltage_sensors": "In the same order as the current sensors. Without them 230 V is assumed.",
           "power_sensor": "Used to tell the house load apart from the charger's share. With neither a power sensor nor a status sensor, the integration only reacts after an overload has happened.",
-          "status_sensor": "Without it a car is assumed to be connected. With neither a status sensor nor a power sensor, the integration only reacts after an overload has happened.",
-          "connected_states": "Enter each state exactly as the status sensor reports it. Include the charger's state while paused, otherwise a pause reads as unplugging and repeats.",
-          "charging_states": "Enter each state exactly as the status sensor reports it.",
+          "status_sensor": "Without it a car is assumed to be connected. With neither a status sensor nor a power sensor, the integration only reacts after an overload has happened. Its states are chosen in the next step.",
           "pause_switch": "On means charging is allowed. Without it charging cannot be paused.",
           "soc_sensor": "The car's battery level in percent.",
           "soc_estimate_sensor": "A second source for when the first one updates rarely.",
-          "car_state_sensor": "The car's own view of whether it is charging.",
-          "car_charging_states": "Enter each state exactly as the car's sensor reports it."
+          "car_state_sensor": "The car's own view of whether it is charging. Its states are chosen in a later step."
+        }
+      },
+      "charger_states": {
+        "title": "The charger's states",
+        "description": "Choose what the states of {sensor} mean. Right now it shows: {current}\n\nThe list holds the states the sensor says it has, the one it shows now and those it showed in the last 14 days. A state that is missing can be typed in. {history_note}\n\nInclude the state the charger shows while paused among the connected states; otherwise a pause reads as unplugging.",
+        "data": {
+          "connected_states": "States meaning a car is connected",
+          "charging_states": "States meaning the charger is charging"
+        },
+        "data_description": {
+          "connected_states": "Every state in which a car is plugged in, whether it charges or not.",
+          "charging_states": "The states in which the car draws current."
+        }
+      },
+      "car_states": {
+        "title": "The car's states",
+        "description": "Choose which states of {sensor} mean that the car is charging. Right now it shows: {current}\n\nA state that is missing can be typed in. {history_note}",
+        "data": {
+          "car_charging_states": "States meaning the car is charging"
+        },
+        "data_description": {
+          "car_charging_states": "The states in which the car itself says it is charging."
         }
       }
     },
@@ -98,25 +114,41 @@
           "voltage_sensors": "Phase voltage sensors",
           "power_sensor": "Charger power sensor",
           "status_sensor": "Charger status sensor",
-          "connected_states": "States meaning a car is connected",
-          "charging_states": "States meaning the charger is charging",
           "pause_switch": "Charger pause switch",
           "soc_sensor": "State of charge sensor",
           "soc_estimate_sensor": "Estimated state of charge sensor",
-          "car_state_sensor": "Car charging state sensor",
-          "car_charging_states": "States meaning the car is charging"
+          "car_state_sensor": "Car charging state sensor"
         },
         "data_description": {
           "voltage_sensors": "In the same order as the current sensors. Without them 230 V is assumed.",
           "power_sensor": "Used to tell the house load apart from the charger's share. With neither a power sensor nor a status sensor, the integration only reacts after an overload has happened.",
-          "status_sensor": "Without it a car is assumed to be connected. With neither a status sensor nor a power sensor, the integration only reacts after an overload has happened.",
-          "connected_states": "Enter each state exactly as the status sensor reports it. Include the charger's state while paused, otherwise a pause reads as unplugging and repeats.",
-          "charging_states": "Enter each state exactly as the status sensor reports it.",
+          "status_sensor": "Without it a car is assumed to be connected. With neither a status sensor nor a power sensor, the integration only reacts after an overload has happened. Its states are chosen in the next step.",
           "pause_switch": "On means charging is allowed. Without it charging cannot be paused.",
           "soc_sensor": "The car's battery level in percent.",
           "soc_estimate_sensor": "A second source for when the first one updates rarely.",
-          "car_state_sensor": "The car's own view of whether it is charging.",
-          "car_charging_states": "Enter each state exactly as the car's sensor reports it."
+          "car_state_sensor": "The car's own view of whether it is charging. Its states are chosen in a later step."
+        }
+      },
+      "charger_states": {
+        "title": "The charger's states",
+        "description": "Choose what the states of {sensor} mean. Right now it shows: {current}\n\nThe list holds the states the sensor says it has, the one it shows now and those it showed in the last 14 days. A state that is missing can be typed in. {history_note}\n\nInclude the state the charger shows while paused among the connected states; otherwise a pause reads as unplugging.",
+        "data": {
+          "connected_states": "States meaning a car is connected",
+          "charging_states": "States meaning the charger is charging"
+        },
+        "data_description": {
+          "connected_states": "Every state in which a car is plugged in, whether it charges or not.",
+          "charging_states": "The states in which the car draws current."
+        }
+      },
+      "car_states": {
+        "title": "The car's states",
+        "description": "Choose which states of {sensor} mean that the car is charging. Right now it shows: {current}\n\nA state that is missing can be typed in. {history_note}",
+        "data": {
+          "car_charging_states": "States meaning the car is charging"
+        },
+        "data_description": {
+          "car_charging_states": "The states in which the car itself says it is charging."
         }
       }
     },
@@ -174,6 +206,20 @@
       "window_start": {
         "name": "Window start"
       }
+    }
+  },
+  "exceptions": {
+    "no_state_now": {
+      "message": "nothing at the moment"
+    },
+    "no_history": {
+      "message": "No history was available for this sensor, so the list may be short."
+    }
+  },
+  "issues": {
+    "states_incomplete": {
+      "title": "The charger showed a state that is not set up",
+      "description": "The charger showed \"{state}\" right after EV OptiCharge paused it, three times. It is now treated as \"car connected\", so that the pause is not taken for unplugging.\n\nIf that is right, open the integration's options and add \"{state}\" to the states meaning a car is connected.\n\nIf \"{state}\" really means that no car is connected, open the integration's options and save them without changing anything: that forgets it."
     }
   }
 }

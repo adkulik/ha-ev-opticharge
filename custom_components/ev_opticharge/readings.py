@@ -78,6 +78,14 @@ def _number(
     return converter.convert(value, reported, unit)
 
 
+# A state that follows this integration's pause this often within this time
+# (seconds) is taken to mean that the car is still connected.
+DOUBTS_TO_LEARN = 3
+DOUBT_WINDOW = 30 * 60
+# How long after a pause command a new charger state counts as its answer.
+PAUSE_ANSWER = 5 * 60
+
+
 class SourceReader:
     """Takes snapshots of the configured entities."""
 
@@ -86,11 +94,30 @@ class SourceReader:
         self._hass = hass
         self._options = options
         self._phase_limit = options[CONF_PHASE_LIMIT]
-        # Last known (connected, charging).
+        # Last known (connected, charging) and the status text it came from.
         self._charger_status: tuple[bool, bool] | None = None
+        self._status_text: str | None = None
+        # States that are not configured as connected but treated so, as they
+        # kept following this integration's own pause; see _doubt.
+        self.learned: tuple[str, ...] = ()
+        self.doubts: dict[str, tuple[float, ...]] = {}
+        # The state that the last read learned, if it learned one.
+        self.newly_learned: str | None = None
 
-    def read(self, now: float, **controls: Any) -> Readings:
-        """Return a snapshot; controls are the fields the user sets."""
+    def restore(
+        self, learned: tuple[str, ...], doubts: dict[str, tuple[float, ...]]
+    ) -> None:
+        """Take over what was learned before a restart."""
+        self.learned = learned
+        self.doubts = doubts
+
+    def read(self, now: float, *, paused_at: float | None, **controls: Any) -> Readings:
+        """Return a snapshot; controls are the fields the user sets.
+
+        paused_at is when this integration last told the charger to pause, if
+        that pause is still wanted; None if it is not pausing the charger.
+        """
+        self.newly_learned = None
         options = self._options
         allowed = self._read_allowed()
         currents = tuple(
@@ -111,7 +138,9 @@ class SourceReader:
         )
         power = self._state(CONF_POWER_SENSOR)
         power_w = _number(power, PowerConverter, UnitOfPower.WATT)
-        connected, charging = self._read_charger_status(currents, allowed)
+        connected, charging = self._read_charger_status(
+            currents, allowed, now, paused_at
+        )
         return Readings(
             now=now,
             currents=currents,
@@ -140,8 +169,31 @@ class SourceReader:
             return None
         return state.state
 
+    def _doubt(self, status: str, now: float) -> bool:
+        """Count a pause that reads as unplugging; return whether to disbelieve it.
+
+        A charger may show a state while paused that is not configured as
+        connected. The pause then ends as if the car were unplugged, charging
+        starts and is paused again, without end. The same state following a
+        pause of this integration three times within half an hour is taken as
+        that mistake: from then on the state counts as connected.
+        """
+        recent = tuple(t for t in self.doubts.get(status, ()) if now - t < DOUBT_WINDOW)
+        recent += (now,)
+        if len(recent) < DOUBTS_TO_LEARN:
+            self.doubts = {**self.doubts, status: recent}
+            return False
+        self.doubts = {s: t for s, t in self.doubts.items() if s != status}
+        self.learned += (status,)
+        self.newly_learned = status
+        return True
+
     def _read_charger_status(
-        self, currents: tuple[float | None, ...], allowed: bool | None
+        self,
+        currents: tuple[float | None, ...],
+        allowed: bool | None,
+        now: float,
+        paused_at: float | None,
     ) -> tuple[bool, bool]:
         """Return whether a car is connected and whether it is charging."""
         if CONF_STATUS_SENSOR not in self._options:
@@ -151,8 +203,24 @@ class SourceReader:
         status = self._known(CONF_STATUS_SENSOR)
         if status is not None:
             charging = status in self._options.get(CONF_CHARGING_STATES, ())
-            connected = status in self._options.get(CONF_CONNECTED_STATES, ())
-            self._charger_status = (connected or charging, charging)
+            connected = (
+                charging
+                or status in self._options.get(CONF_CONNECTED_STATES, ())
+                or status in self.learned
+            )
+            was_connected = self._charger_status is not None and self._charger_status[0]
+            # Only a state that comes soon after the pause is its answer; an
+            # unplugging hours into a pause is just that.
+            answers_pause = paused_at is not None and now - paused_at <= PAUSE_ANSWER
+            if (
+                not connected
+                and answers_pause
+                and was_connected
+                and status != self._status_text
+            ):
+                connected = self._doubt(status, now)
+            self._charger_status = (connected, charging)
+            self._status_text = status
         if self._charger_status is not None:
             return self._charger_status
 

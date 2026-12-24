@@ -121,8 +121,8 @@ Then go to **Settings** > **Devices & services** > **Add integration** and choos
 
 ## Configuration
 
-Setup has three steps. All of it can be changed later with **Configure** on the
-integration.
+Setup has three to five steps: the last two only appear for the sensors you
+picked. All of it can be changed later with **Configure** on the integration.
 
 ### Charger and meter
 
@@ -145,21 +145,46 @@ integration.
 | --- | --- |
 | Phase voltage sensors | In the same order as the current sensors. 230 V is assumed without them. |
 | Charger power sensor | Used to work out the charger's share of the phase currents. |
-| Charger status sensor | A `sensor` or `binary_sensor`. |
-| States meaning a car is connected | Required with a status sensor. |
-| States meaning the charger is charging | Required with a status sensor. |
+| Charger status sensor | A `sensor` or `binary_sensor`. Its states are chosen in the next step. |
 | Charger pause switch | On means charging is allowed. |
 | State of charge sensor | Battery level in percent. |
 | Estimated state of charge sensor | Second source for when the first updates rarely. |
-| Car charging state sensor | The car's own view of whether it is charging. |
-| States meaning the car is charging | Required with a car charging state sensor. |
+| Car charging state sensor | The car's own view of whether it is charging. Its states are chosen in a later step. |
+
+### The charger's states
+
+Shown when a charger status sensor was picked. You choose which of its states
+mean that a car is connected and which mean that it is charging. Both lists are
+required.
+
+The step names what the sensor shows right now, and offers the states it says
+it has, the one it shows now and those it showed in the last 14 days. A state
+that has not occurred yet can be typed in. Without recorded history the list is
+shorter and the step says so.
+
+### The car's states
+
+Shown when a car charging state sensor was picked: the states in which the car
+itself says it is charging. Filled in the same way.
 
 ### Things to get right
 
-- **List the charger's "paused" status among the connected states.** Otherwise a
-  pause reads as unplugged, so the pause ends, and then happens again.
-- Enter states exactly as the sensor reports them (see Developer tools >
-  States).
+- **Include the charger's "paused" state among the connected states.** Otherwise
+  a pause reads as unplugged, so the pause ends, and then happens again.
+- There is a guard for when that state is missing all the same. If the same
+  unlisted state follows the integration's own pause three times within
+  30 minutes, it is treated as "car connected" from then on, and the pause
+  stays. Up to two needless resumes can happen before that. Only a state that
+  appears within 5 minutes of the pause counts, so unplugging the car later
+  during a pause is never taken for this. You are told by a
+  `states_incomplete` event and by an entry under **Settings** > **Repairs**
+  that names the state. If it is right, add the state to the connected states.
+  If the state really means that no car is connected, open the options and
+  save them unchanged: saving the options always forgets what was learned.
+  A charger that takes longer than 5 minutes to show its paused state, or that
+  repeats the cycle less often than three times in 30 minutes, is not caught.
+- A typed state has to match what the sensor reports exactly, including
+  capitals (see Developer tools > States).
 - **The entry is identified by the limit entity's ID.** If you rename that
   entity, open the integration's options and select it again. Select any other
   renamed entity again too.
@@ -273,6 +298,7 @@ with a `type` and the `entry_id`:
 | `no_data` | Required readings have been missing for 60 seconds. |
 | `data_restored` | The readings are back. |
 | `limit_not_applied` | The charger did not apply a current limit within 120 seconds. |
+| `states_incomplete` | A state that is not set up as "connected" kept following the integration's pause and is now treated as connected. The event also carries the `state`. |
 
 Example notification automation:
 

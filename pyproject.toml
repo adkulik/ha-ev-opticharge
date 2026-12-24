@@ -2,6 +2,7 @@
 testpaths = ["tests"]
 pythonpath = ["."]
 asyncio_mode = "auto"
+markers = ["with_recorder: set up the recorder before Home Assistant"]
 
 [tool.ruff]
 line-length = 88

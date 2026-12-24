@@ -11,8 +11,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import (
+    CONF_CHARGING_STATES,
+    CONF_CONNECTED_STATES,
     CONF_LIMIT_ENTITY,
     CONF_PAUSE_SWITCH,
+    CONF_STATUS_SENSOR,
     DOMAIN,
     MAX_TARGET_SOC,
     MIN_TARGET_SOC,
@@ -179,3 +182,29 @@ def restore_values(data: dict[str, Any]) -> dict[str, Any]:
     if _fits(data.get("window_checked"), float):
         values["window_checked"] = data["window_checked"]
     return values
+
+
+# What the learned states are about; they are forgotten when one changes.
+LEARNED_ABOUT = (CONF_STATUS_SENSOR, CONF_CONNECTED_STATES, CONF_CHARGING_STATES)
+
+
+def restore_learned(
+    stored: dict[str, Any], options: Mapping[str, Any], now: float
+) -> tuple[tuple[str, ...], dict[str, tuple[float, ...]]]:
+    """Return the learned states and the open doubts that can still be used."""
+    if any(stored.get(key) != options.get(key) for key in LEARNED_ABOUT):
+        return (), {}
+    learned = stored.get("learned_states")
+    if not isinstance(learned, list) or not all(isinstance(s, str) for s in learned):
+        learned = []
+    doubts = stored.get("doubtful_unplugs")
+    if not isinstance(doubts, dict):
+        doubts = {}
+    usable = {
+        state: tuple(min(t, now) for t in times)
+        for state, times in doubts.items()
+        if isinstance(state, str)
+        and isinstance(times, list)
+        and all(_fits(t, float) for t in times)
+    }
+    return tuple(dict.fromkeys(learned)), usable

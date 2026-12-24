@@ -355,10 +355,10 @@ async def test_pause_by_someone_else_soon_after_a_resume_is_resumed_once(home):
     home.set(PAUSE, "on")
     await home.advance(80)
     home.set(PAUSE, "off")  # by someone else
-    await home.advance(40)
+    await home.advance(10)
     assert len(home.resume_calls) == 2
     home.set(PAUSE, "on")
-    await home.advance(60)
+    await home.advance(10)
     home.set(PAUSE, "off")
     await home.advance(600)
     assert len(home.resume_calls) == 2

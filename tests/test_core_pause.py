@@ -1,10 +1,12 @@
 """Tests for the overload pause and the charge target."""
 
-from dataclasses import replace
+import json
+from dataclasses import asdict, replace
 
 import pytest
 
 from custom_components.ev_opticharge.core import Memory, Settings, step
+from custom_components.ev_opticharge.storage import restore_memory
 from tests.helpers import at, events, limits, run
 
 SETTINGS = Settings(has_pause=True)
@@ -281,25 +283,25 @@ def test_pause_landing_after_disconnecting_is_left_alone():
 
 
 @pytest.mark.parametrize("allowed", [None, True], ids=["unknown", "on"])
-@pytest.mark.parametrize("back", [False, True], ids=["unplugged", "plugged-in-again"])
-def test_pending_resume_expires_after_disconnecting(back, allowed):
-    timeline = [paused(10, to_target=False), at(20, connected=False, allowed=allowed)]
-    timeline += [at(t, connected=back, allowed=allowed) for t in (30, 129, 130)]
-    timeline += [paused(t, connected=back) for t in range(140, 600, 10)]
+def test_pending_resume_expires_after_disconnecting(allowed):
+    timeline = [paused(10, to_target=False)]
+    timeline += [at(t, connected=False, allowed=allowed) for t in (20, 129, 130)]
+    timeline += [paused(t, connected=t > 300) for t in range(140, 600, 10)]
 
     decisions, _ = run(SETTINGS, timeline, target_paused())
 
     assert commands(decisions, timeline) == [(10, False)]
 
 
-def test_resume_sent_at_the_disconnect_expires_after_a_quick_return():
-    timeline = [paused(10, connected=False)]
-    timeline += [at(t, allowed=None) for t in (20, 130)]
-    timeline += [paused(t) for t in range(140, 600, 10)]
+def test_resume_from_unplugging_is_kept_once_a_car_is_back():
+    timeline = [paused(10, connected=False), paused(20)]
+    timeline += [paused(t, allowed=None) for t in range(100, 151, 10)]
+    timeline += [paused(160), *(paused(t, allowed=True) for t in (170, 290))]
+    timeline += [paused(t) for t in (300, 600)]
 
     decisions, _ = run(SETTINGS, timeline, target_paused())
 
-    assert commands(decisions, timeline) == [(10, False)]
+    assert commands(decisions, timeline) == [(10, False), (160, False)]
 
 
 def against_someone_else(memory, until, turns_on_at, pauses_after, **readings):
@@ -347,8 +349,7 @@ def test_foreign_pause_after_plugging_in_again_is_resumed_once_at_most(pauses_af
         connected=lambda now: now >= 36000,
     )
 
-    # The window that began at 36020 ends at 36140.
-    assert [t for t, _ in sent if t > 36020] == [36130]
+    assert [t for t, _ in sent if t > 36020] == [36020 + pauses_after]
 
 
 @pytest.mark.parametrize("connected", [False, True], ids=["unplugged", "connected"])
@@ -362,7 +363,7 @@ def test_foreign_pause_after_a_resume_is_resumed_once_at_most(connected):
         to_target=lambda now: False,
     )
 
-    assert sent == [(10, False), (130, False)]
+    assert sent == [(10, False), (100, False)]
 
 
 @pytest.mark.parametrize("last", [None, True, False], ids=["unknown", "on", "off"])
@@ -388,13 +389,13 @@ def test_resume_is_sent_when_the_switch_is_readable_again():
 
     decisions, _ = run(SETTINGS, timeline, target_paused())
 
-    # Until the switch reads "on" it is taken for the same pause. The window of
-    # that "on" lasts from 3740 to 3860 and ends just after one more resume.
+    # Until the switch reads "on" it is taken for the same pause. An
+    # "off" soon after that "on" gets one more resume.
     assert commands(decisions, timeline) == [
         (10, False),
         (3610, False),
         (3730, False),
-        (3850, False),
+        (3800, False),
     ]
 
 
@@ -682,7 +683,7 @@ def test_pause_is_given_up_when_unplugged_during_a_flip():
 @pytest.mark.parametrize(
     ("back_at", "repeated_at"),
     [
-        pytest.param(110, 130, id="before-the-timeout"),
+        pytest.param(110, 110, id="before-the-timeout"),
         pytest.param(200, 200, id="after-the-timeout"),
     ],
 )
@@ -694,6 +695,52 @@ def test_resume_is_repeated_after_a_flip(back_at, repeated_at):
     decisions, _ = run(SETTINGS, timeline, target_paused())
 
     assert commands(decisions, timeline) == [(10, False), (repeated_at, False)]
+
+
+@pytest.mark.parametrize("requested_at", [1, 3, 5, 9])
+def test_flip_right_after_a_resume_is_answered_once(requested_at):
+    off = {"to_target": False}
+    timeline = [paused(requested_at, **off), paused(10, allowed=True, **off)]
+    timeline += [paused(t, **off) for t in range(20, 600, 10)]
+
+    decisions, _ = run(SETTINGS, timeline, target_paused())
+
+    assert commands(decisions, timeline) == [(requested_at, False), (20, False)]
+
+
+def restored(memory, now):
+    """Return the memory after a restart."""
+    options = {"pause_switch": "switch.charger", "limit_entity": "number.limit"}
+    stored = json.loads(json.dumps({**options, "memory": asdict(memory)}))
+    return restore_memory(stored, options, now)
+
+
+def test_flip_after_a_restart_that_shifts_the_steps_is_answered_once():
+    off = {"to_target": False}
+    _, memory = run(SETTINGS, [paused(10, **off)], target_paused())
+    timeline = [paused(17, allowed=True, **off)]
+    timeline += [paused(t, **off) for t in range(27, 600, 10)]
+
+    decisions, _ = run(SETTINGS, timeline, restored(memory, 17))
+
+    assert commands(decisions, timeline) == [(27, False)]
+
+
+def test_restart_neither_extends_the_window_nor_allows_another_repeat():
+    off = {"to_target": False}
+    timeline = [paused(10, **off), paused(20, allowed=True, **off), paused(30, **off)]
+    _, memory = run(SETTINGS, timeline[:2], target_paused())
+    memory = restored(memory, 25)
+    assert (memory.resume_on_at, memory.resume_repeated) == (20, False)
+
+    _, memory = run(SETTINGS, timeline[2:], memory)
+    memory = restored(memory, 35)
+    assert (memory.resume_on_at, memory.resume_repeated) == (20, True)
+
+    timeline = [paused(t, **off) for t in range(40, 600, 10)]
+    decisions, after = run(SETTINGS, timeline, memory)
+    assert commands(decisions, timeline) == []
+    assert after.pause_request is None
 
 
 def test_resume_is_done_after_the_switch_held():

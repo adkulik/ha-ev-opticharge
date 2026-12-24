@@ -201,12 +201,13 @@ no reason remains.
    without a car:
    - Until the switch has read "on" since the request, the pause is still ours
      and the resume is repeated every 120 s while the switch reads "off".
-   - From the first "on" the request lasts 120 s more. An "off" within that time
-     may be answered with a repeated resume, at most once. After it the request is
-     dropped whatever the switch reads, and an "off" is someone else's pause.
+   - From the first "on" the request lasts 120 s more. The first "off" within
+     that time is answered with one repeated resume at once, and nothing more is
+     sent. After it the request is dropped whatever the switch reads, and an
+     "off" is someone else's pause.
    - If the switch is unknown and has not read "on", the request is kept and one
-     resume is sent when the switch reads "off" again. If the car was unplugged
-     during the request, it is dropped after 120 s instead.
+     resume is sent when the switch reads "off" again. While no car is
+     connected it is dropped after 120 s instead.
    - A new pause of this integration clears the request.
 4. A target pause resumes when the state of charge is at least 1 point below
    the target, or when "Charge to target" is switched off.

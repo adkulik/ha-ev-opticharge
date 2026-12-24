@@ -1,5 +1,7 @@
 """Constants of EV OptiCharge."""
 
+from datetime import time
+
 DOMAIN = "ev_opticharge"
 TITLE = "EV OptiCharge"
 
@@ -31,3 +33,6 @@ EVENT = f"{DOMAIN}_event"
 DEFAULT_TARGET_SOC = 80
 MIN_TARGET_SOC = 10
 MAX_TARGET_SOC = 100
+
+DEFAULT_WINDOW_START = time(22)
+DEFAULT_WINDOW_END = time(6)

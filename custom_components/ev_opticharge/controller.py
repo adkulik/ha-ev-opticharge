@@ -1,7 +1,8 @@
 """Runs the control core on the state of Home Assistant."""
 
 import logging
-from datetime import datetime, timedelta
+from dataclasses import asdict
+from datetime import datetime, time, timedelta
 from typing import Any
 
 from homeassistant.components.number import (
@@ -24,14 +25,23 @@ from .const import (
     CONF_LIMIT_ENTITY,
     CONF_PAUSE_SWITCH,
     DEFAULT_TARGET_SOC,
+    DEFAULT_WINDOW_END,
+    DEFAULT_WINDOW_START,
     EVENT,
 )
-from .core import Decision, Memory, step
+from .core import Decision, Memory, step, window_step
 from .readings import SourceReader, settings_from
+from .storage import UNSAVED_MEMORY, entry_store, restore_memory, restore_values
 
 _LOGGER = logging.getLogger(__name__)
 
 TICK = timedelta(seconds=10)
+# Shorter than a tick, as each change postpones a write that is still waiting.
+SAVE_DELAY = 5
+# How old the stored time of the last window check may get.
+WINDOW_SAVE_INTERVAL = 60 * 60
+# A boundary of the time window that was missed for longer is not made up for.
+MAX_WINDOW_GAP = 12 * 60 * 60
 
 type EvOptiChargeConfigEntry = ConfigEntry[Controller]
 
@@ -45,7 +55,9 @@ class Controller:
         self._entry = entry
         self._settings = settings_from(entry.options)
         self._reader = SourceReader(hass, entry.options)
+        self._store = entry_store(hass, entry.entry_id)
         self._memory = Memory()
+        self._saved: dict[str, Any] | None = None
         self._cancel_tick: CALLBACK_TYPE | None = None
         self._logged_failures: set[tuple[str, type[Exception]]] = set()
 
@@ -53,20 +65,36 @@ class Controller:
         self.enabled = True
         self.to_target = True
         self.target_soc: float = DEFAULT_TARGET_SOC
+        self.use_window = False
+        self.window_start: time = DEFAULT_WINDOW_START
+        self.window_end: time = DEFAULT_WINDOW_END
+        # Whether the window switched the dynamic limit on.
+        self.by_window = False
+        self.window_checked: float = dt_util.utcnow().timestamp()
 
     async def async_start(self) -> None:
-        """Take the first decision and start the regular ones."""
+        """Load the stored state, take the first decision and start the tick."""
+        if (stored := await self._store.async_load()) is not None:
+            now = dt_util.utcnow().timestamp()
+            self._memory = restore_memory(stored.get("memory", {}), now)
+            for name, value in restore_values(stored).items():
+                setattr(self, name, value)
         self._update()
         self._cancel_tick = async_track_time_interval(self._hass, self._tick, TICK)
 
     async def async_stop(self) -> None:
-        """Stop deciding."""
+        """Stop deciding and store the state."""
         if self._cancel_tick is not None:
             self._cancel_tick()
             self._cancel_tick = None
+        await self._store.async_save(self._data())
 
     async def async_set(self, **changes: Any) -> None:
         """Change values the user controls and act on them at once."""
+        # First, so that a boundary that just passed cannot undo the change.
+        self._check_window()
+        if "enabled" in changes:
+            self.by_window = False
         for name, value in changes.items():
             setattr(self, name, value)
         self._update()
@@ -79,6 +107,7 @@ class Controller:
     @callback
     def _update(self) -> None:
         """Take a decision on the current states and apply it."""
+        self._check_window()
         readings = self._reader.read(
             dt_util.utcnow().timestamp(),
             enabled=self.enabled,
@@ -87,6 +116,51 @@ class Controller:
         )
         self.decision, self._memory = step(self._settings, readings, self._memory)
         self._apply(self.decision)
+        self._save_changes()
+
+    @callback
+    def _check_window(self) -> None:
+        """Switch the dynamic limit when the time window starts or ends."""
+        now = dt_util.utcnow().timestamp()
+        previous, self.window_checked = self.window_checked, now
+        if not 0 <= now - previous <= MAX_WINDOW_GAP:
+            return
+        self.enabled, self.by_window = window_step(
+            self.use_window,
+            self.window_start,
+            self.window_end,
+            dt_util.as_local(dt_util.utc_from_timestamp(now)).time(),
+            dt_util.as_local(dt_util.utc_from_timestamp(previous)).time(),
+            self.enabled,
+            self.by_window,
+        )
+
+    def _data(self) -> dict[str, Any]:
+        """Return what to store."""
+        return {
+            "enabled": self.enabled,
+            "to_target": self.to_target,
+            "target_soc": self.target_soc,
+            "use_window": self.use_window,
+            "window_start": self.window_start.isoformat(),
+            "window_end": self.window_end.isoformat(),
+            "by_window": self.by_window,
+            "window_checked": self.window_checked,
+            "memory": asdict(self._memory),
+        }
+
+    @callback
+    def _save_changes(self) -> None:
+        """Store the state soon if more than the passing time changed it."""
+        data = self._data()
+        data["window_checked"] //= WINDOW_SAVE_INTERVAL
+        if not self.use_window:
+            del data["window_checked"]
+        for name in UNSAVED_MEMORY:
+            del data["memory"][name]
+        if data != self._saved:
+            self._saved = data
+            self._store.async_delay_save(self._data, SAVE_DELAY)
 
     @callback
     def _apply(self, decision: Decision) -> None:

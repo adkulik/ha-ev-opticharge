@@ -1,5 +1,7 @@
 """Tests of the controller, driven by entity states and time."""
 
+from datetime import time
+
 import pytest
 from homeassistant.exceptions import HomeAssistantError
 from pytest_homeassistant_custom_component.common import async_mock_service
@@ -334,3 +336,220 @@ async def test_failing_limit_does_not_keep_the_charger_from_pausing(hass, home):
     home.currents(20, 3)
     await home.advance(300)
     assert len(home.pause_calls) >= 1
+
+
+# Restart
+
+
+def stored(hass_storage, entry):
+    """Return what is stored for an entry."""
+    return hass_storage[f"ev_opticharge.{entry.entry_id}"]["data"]
+
+
+async def restart(home, entry, downtime=0):
+    """Unload the entry and set it up again after some time."""
+    assert await home.hass.config_entries.async_unload(entry.entry_id)
+    home.freezer.tick(downtime)
+    assert await home.hass.config_entries.async_setup(entry.entry_id)
+    await home.hass.async_block_till_done()
+
+
+async def test_overload_pause_survives_a_restart(home):
+    entry = await home.setup(WITH_STATUS, WITH_PAUSE)
+    await pause_for_overload(home)
+    home.currents(3, 3)
+    await home.advance(10)
+
+    await restart(home, entry, downtime=3600)
+    assert status(entry) == "paused_overload"
+    # The time without control does not count as time with room.
+    await home.advance(110)
+    assert home.resume_calls == []
+    await home.advance(10)
+    assert len(home.resume_calls) == 1
+    assert home.events == ["overload_paused", "overload_resumed"]
+
+
+async def test_downtime_does_not_count_as_a_stable_target(home):
+    home.set(LIMIT, 10)
+    home.currents(13, 13)
+    entry = await home.setup(WITH_STATUS)
+    await home.advance(10)
+    await restart(home, entry, downtime=3600)
+    await home.advance(50)
+    assert home.limits == []
+    await home.advance(10)
+    assert home.limits == [13]
+
+
+async def test_user_values_survive_a_restart(home):
+    entry = await home.setup(WITH_STATUS)
+    values = {
+        "enabled": False,
+        "to_target": False,
+        "target_soc": 65.0,
+        "use_window": True,
+        "window_start": time(21, 30),
+        "window_end": time(5, 15),
+    }
+    await entry.runtime_data.async_set(**values)
+    await restart(home, entry)
+    controller = entry.runtime_data
+    assert {name: getattr(controller, name) for name in values} == values
+
+
+async def test_changes_are_stored_without_a_regular_stop(home, hass_storage):
+    entry = await home.setup(WITH_STATUS, WITH_PAUSE)
+    await pause_for_overload(home)
+    await home.advance(10)
+    assert stored(hass_storage, entry)["memory"]["paused_overload"] is True
+
+
+async def test_passing_time_alone_is_not_stored(home, hass_storage):
+    entry = await home.setup(WITH_STATUS, WITH_PAUSE)
+    await home.advance(200)
+    before = stored(hass_storage, entry)
+    await home.advance(300)
+    assert stored(hass_storage, entry) is before
+
+
+async def test_state_is_stored_when_home_assistant_stops(hass, home, hass_storage):
+    entry = await home.setup(WITH_STATUS, WITH_PAUSE)
+    await home.advance(200)
+    before = stored(hass_storage, entry)["memory"]["allowed_for"]
+    await hass.async_stop(force=True)
+    assert stored(hass_storage, entry)["memory"]["allowed_for"] > before
+
+
+async def test_damaged_storage_is_repaired(home, hass_storage):
+    far_future = 9e9
+    hass_storage["ev_opticharge.damaged"] = {
+        "version": 1,
+        "key": "ev_opticharge.damaged",
+        "data": {
+            "enabled": "yes",
+            "target_soc": 900,
+            "window_start": "25:00",
+            "window_end": 7,
+            "window_checked": "noon",
+            "memory": {
+                "set_value": 12,
+                "set_at": None,
+                "paused_overload": True,
+                "paused_overload_at": None,
+                "pause_request": True,
+                "pause_request_at": "x",
+                "wanted": 13,
+                "wanted_since": None,
+                "reduced_at": far_future,
+                "allowed_for": None,
+                "removed_field": 1,
+            },
+        },
+    }
+    home.set(PAUSE, "off")
+    home.set(STATUS, "connected")
+    entry = await home.setup(WITH_STATUS, WITH_PAUSE, entry_id="damaged")
+    controller = entry.runtime_data
+    assert controller.enabled is True
+    assert controller.target_soc == 80
+    assert status(entry) == "paused_overload"
+    # A pause that began at an unknown time starts over.
+    await home.advance(170)
+    assert home.resume_calls == []
+    await home.advance(10)
+    assert len(home.resume_calls) == 1
+
+    # A time in the future does not hold up the regulation.
+    home.set(PAUSE, "on")
+    home.set(STATUS, "charging")
+    home.set(LIMIT, 12)
+    home.currents(20, 3)
+    before = len(home.limits)
+    await home.advance(30)
+    assert home.limits[before:] == [8]
+
+
+async def test_removing_an_entry_removes_its_storage(hass, home, hass_storage):
+    entry = await home.setup(WITH_STATUS)
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert f"ev_opticharge.{entry.entry_id}" not in hass_storage
+
+
+# Time window; the times are local
+
+
+@pytest.fixture
+async def evening(hass, home):
+    """Start shortly before 22:00 in a time zone that is not UTC."""
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    home.freezer.move_to("2026-01-15 20:59:30+00:00")
+    return home
+
+
+WINDOW = {"use_window": True, "window_start": time(22), "window_end": time(6)}
+
+
+async def test_window_switches_the_dynamic_limit(evening):
+    entry = await evening.setup(WITH_STATUS)
+    controller = entry.runtime_data
+    await controller.async_set(enabled=False, **WINDOW)
+    await evening.advance(20)
+    assert controller.enabled is False
+    await evening.advance(10)
+    assert controller.enabled is True
+
+    evening.freezer.move_to("2026-01-16 04:59:50+00:00")
+    await evening.advance(0)
+    await controller.async_set()
+    assert controller.enabled is True
+    await evening.advance(10)
+    assert controller.enabled is False
+
+
+async def test_manual_change_takes_over_from_the_window(evening):
+    entry = await evening.setup(WITH_STATUS)
+    controller = entry.runtime_data
+    await controller.async_set(enabled=False, **WINDOW)
+    await evening.advance(30)
+    await controller.async_set(enabled=False)
+    await controller.async_set(enabled=True)
+    evening.freezer.move_to("2026-01-16 04:59:50+00:00")
+    await controller.async_set()
+    await evening.advance(20)
+    assert controller.enabled is True
+
+
+async def test_manual_change_right_after_a_boundary_is_kept(evening):
+    entry = await evening.setup(WITH_STATUS)
+    controller = entry.runtime_data
+    await controller.async_set(enabled=False, **WINDOW)
+    await evening.advance(20)
+    # The start of the window passes between two ticks.
+    evening.freezer.tick(12)
+    await controller.async_set(enabled=False)
+    await evening.advance(10)
+    assert controller.enabled is False
+
+
+async def test_boundary_missed_during_a_restart_is_applied(evening):
+    entry = await evening.setup(WITH_STATUS)
+    await entry.runtime_data.async_set(enabled=False, **WINDOW)
+    await restart(evening, entry, downtime=3600)
+    assert entry.runtime_data.enabled is True
+
+
+async def test_boundary_missed_long_ago_is_skipped(evening):
+    entry = await evening.setup(WITH_STATUS)
+    await entry.runtime_data.async_set(enabled=False, **WINDOW)
+    await restart(evening, entry, downtime=26 * 3600)
+    assert entry.runtime_data.enabled is False
+
+
+async def test_window_check_is_stored_from_time_to_time(evening, hass_storage):
+    entry = await evening.setup(WITH_STATUS)
+    await entry.runtime_data.async_set(**WINDOW)
+    await evening.advance(3700)
+    checked = stored(hass_storage, entry)["window_checked"]
+    assert evening.freezer().timestamp() - checked < 3600

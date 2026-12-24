@@ -4,6 +4,7 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
 
 from .controller import Controller, EvOptiChargeConfigEntry
+from .storage import entry_store
 
 
 async def async_setup_entry(
@@ -30,6 +31,13 @@ async def async_unload_entry(
     """Unload an entry."""
     await entry.runtime_data.async_stop()
     return True
+
+
+async def async_remove_entry(
+    hass: HomeAssistant, entry: EvOptiChargeConfigEntry
+) -> None:
+    """Remove what is stored for an entry."""
+    await entry_store(hass, entry.entry_id).async_remove()
 
 
 async def _async_reload(hass: HomeAssistant, entry: EvOptiChargeConfigEntry) -> None:

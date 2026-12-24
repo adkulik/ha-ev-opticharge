@@ -22,10 +22,16 @@ Keep in mind:
   integration is removed or disabled, the charger keeps the last current limit
   it was given. A pause stays in place too, except that removing the integration
   turns the pause switch back on.
-- It reacts in seconds, not instantly: the limit is lowered after a phase has
-  been above the limit for 15 seconds, and the charger needs time to apply it.
-- A meter reading counts as missing only if it is unavailable, unknown or not a
-  number. A sensor that keeps showing an old value is believed.
+- It does not react instantly. It recalculates every 10 seconds only, and an
+  overload has to last at least 15 seconds, so a lasting overload is acted on
+  after about 20 to 30 seconds. The charger then needs time to apply the change.
+- Without a charger status sensor and without a charger power sensor it only
+  reacts after an overload has happened. The charger's limit is then subtracted
+  from the phase currents even when no car is drawing, so the house load looks
+  too low and the limit drifts up.
+- A meter reading counts as missing only if its entity does not exist, is
+  unavailable or unknown, or if its value is not a finite number or has a unit
+  that cannot be converted. A sensor that keeps showing an old value is believed.
 - Without a pause switch it cannot stop an overload that remains at the
   charger's minimum current.
 
@@ -37,16 +43,19 @@ This project is not affiliated with any charger or car maker.
 the charger's share. The charger gets what is left up to the phase limit, within
 its own minimum and maximum.
 
-- A phase above the limit for 15 seconds lowers the charger's limit by the
-  excess, in whole amps.
+- A phase above the limit for at least 15 seconds lowers the charger's limit by
+  the excess, in whole amps, or to the target current if that is lower.
 - Outside an overload the limit moves only after the new value has been stable
   for 60 seconds and at least 120 seconds after the previous change.
 - Every change is read back. A change that has not taken effect after
   120 seconds is sent again, or dropped if there is no longer room for it.
 - If meter data is missing for more than 60 seconds (this also applies right
-  after Home Assistant starts), the charger is set to its minimum while a car is
-  connected, and a `no_data` event fires. With a power sensor configured, a
+  after Home Assistant starts), the charger is set to its minimum and a
+  `no_data` event fires. With a power sensor configured, a
   missing power reading during charging counts too.
+- While no car is connected the charger is held at its minimum, so every charge
+  starts from there. A limit set by hand in that time is set back. The limit then
+  rises by the rules above.
 
 **Overload pause.** If the charger is charging, has been at its minimum for
 30 seconds, and a phase has been above the limit for at least 15 seconds,
@@ -62,8 +71,12 @@ A missing state of charge never pauses charging. With "Charge to target" off,
 it is switched back on once the main state of charge sensor shows 99.5 % or
 more.
 
-Unplugging the car ends the integration's pauses and resumes the charger. A
-pause that someone else made is left alone.
+Unplugging the car ends the integration's pauses. The charger is resumed if the
+pause switch reads "off" at that moment, and the command is repeated while the
+switch stays "off". If the switch is unavailable or still "on" when the car is
+unplugged, nothing is sent, then or later: if the charger turns out to be paused
+after that, turn the switch on yourself. A pause that someone else made is left
+alone.
 
 **Time window.** With "Use time window" on, "Dynamic limit" is switched on at the
 window start and off at the window end. The end only switches off what the start
@@ -152,13 +165,15 @@ integration.
   unless the pause switch is off.
 - The charger is assumed to draw equally on every configured phase: the power
   reading is divided between them, and without a power sensor the charger's
-  current limit is counted on each of them.
+  current limit is subtracted on each of them. If the charger or the car uses one
+  phase but three current sensors are configured, charging can therefore be
+  slower than your connection allows.
 
 ## Entities
 
 | Entity | Type | Description |
 | --- | --- | --- |
-| Dynamic limit | switch | On: the current follows the house load. Off: the charger is held at its minimum while a car is connected. The overload pause works either way. Default on. |
+| Dynamic limit | switch | On: the current follows the house load. Off: the charger is held at its minimum. The overload pause works either way. Default on. |
 | Charge to target | switch | On: stop at the target. Off: charge to full. Default on. |
 | Use time window | switch | Lets the time window switch "Dynamic limit". Default off. |
 | Charge target | number | 10 to 100 %. Default 80 %. |
@@ -172,12 +187,25 @@ The values you set are kept over restarts.
 
 ### Status values
 
+If several apply, the first in this order is shown:
+
+1. `no_data`, only while "Dynamic limit" is on and a car is connected
+2. `paused_overload`
+3. `paused_target`
+4. `off`
+5. `waiting`
+6. `reducing`
+7. `monitoring`
+
+So a pause is shown even while "Dynamic limit" is off, and missing data is then
+only reported by the `no_data` event.
+
 | Value | Shown as | Meaning |
 | --- | --- | --- |
-| `off` | Off | "Dynamic limit" is off. |
+| `off` | Off | "Dynamic limit" is off; the charger is held at its minimum. |
 | `monitoring` | Monitoring | Regulating, no lasting overload. |
 | `reducing` | Reducing | A phase has been above the limit for 15 seconds or more. |
-| `waiting` | Waiting for a car | No car is connected. |
+| `waiting` | Waiting for a car | No car is connected; the charger is held at its minimum. |
 | `paused_overload` | Paused: overload | Paused by the integration because of an overload. |
 | `paused_target` | Paused: target reached | Paused by the integration at the charge target. |
 | `no_data` | No data | Meter data has been missing for 60 seconds or more. |

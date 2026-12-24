@@ -113,7 +113,8 @@ Load regulation:
 - Target current is the phase limit minus the highest house load, clamped
   to the charger's range.
 - Down: if any phase is above the limit for 15 seconds, lower the limit at
-  once by the measured excess, at most once every 20 seconds.
+  once by the measured excess, or to the target if that is lower, at most once
+  every 20 seconds.
 - Otherwise (up, or down to the target): only when the target has been stable
   for 60 seconds, at least 120 seconds have passed since the last change, the
   last limit is confirmed and, while charging with a power sensor, a power
@@ -123,8 +124,9 @@ Load regulation:
   for is given up, and under a lasting overload the minimum is sent.
 - If any required reading is unavailable for 60 seconds: set the charger to
   its minimum and report `no_data`.
-- Regulation only acts while a car is connected. Without a status sensor a
-  car is assumed to be connected.
+- The limit follows the target only while a car is connected. Without a car the
+  charger is held at its minimum. Without a status sensor a car is assumed to be
+  connected.
 
 Overload pause:
 
@@ -132,7 +134,8 @@ Overload pause:
   lasted 15 seconds: pause, remember that this integration paused it.
 - Resume when every phase has had room for the minimum current for 2
   minutes and the pause has lasted at least 3 minutes.
-- Unplugging clears the pause.
+- Unplugging clears the pause, and resumes the charger if the pause switch reads
+  "off" at that moment.
 - The overload pause works whether the dynamic limit is on or off.
 
 Time window:
@@ -189,9 +192,16 @@ no reason remains.
    limit still unconfirmed after the read-back timeout goes to the minimum.
 2. The overload pause requires the overload to have lasted the overload delay
    (15 s) and the charger to have been at its minimum for 30 s. "At minimum"
-   also holds when the minimum was sent 120 s ago without confirmation.
-3. Unplugging ends this integration's pauses and resumes the charger once (the
-   command is repeated only if the switch does not follow).
+   also holds when the minimum was sent 120 s ago without confirmation. If the
+   charger reports no limit, a minimum that was sent counts at once. The
+   overload pause also needs the car to be charging.
+3. Unplugging ends this integration's pauses. If the pause switch reads "off" at
+   that moment the charger is resumed, and the command is repeated each 120 s
+   while the switch still reads "off". If the switch reads "on" or is unknown,
+   nothing is sent or remembered. A resume request that is pending when the car
+   is unplugged expires after 120 s once the switch does not read "off", even if
+   a car is connected again by then. Otherwise it could end a pause that someone
+   else makes later.
 4. A target pause resumes when the state of charge is at least 1 point below
    the target, or when "Charge to target" is switched off.
 5. A pause stays this integration's until the pause switch has read "on"
@@ -206,10 +216,23 @@ no reason remains.
 9. Replacing or removing the pause switch, or removing the entry, during a
    pause of this integration turns the old switch back on once.
 10. Damaged or newer-version stored data is discarded and defaults are used.
+11. A lasting overload lowers the limit by the excess or to the target, whichever
+    is lower. When the car draws less than its limit, taking off the excess alone
+    has no effect. The target can only lower the limit further here, so it is
+    used without waiting for a fresh power reading.
+12. While no car is connected the charger is held at its minimum, with the normal
+    read-back retry, whether the dynamic limit is on or off. After plugging in,
+    the limit rises by the normal stability and interval rules.
+13. When the clock is set back, remembered times that would be in the future
+    become the current time and the timers of lasting conditions start over, as
+    after a restart. A power reading dated in the future does not count as fresh.
+14. Recalculation happens on the 10-second tick only, not on every input change,
+    so a lasting overload is acted on after about 20 to 30 s. A change of one of
+    the integration's own settings is acted on at once.
 
 ## Left to the builder
 
 - Exact names of options and translation keys.
 - How state survives a restart (pause reasons and the window flag must).
-- Polling interval of the control loop (the author's call: every 10
-  seconds plus on every change of an input).
+- Polling interval of the control loop (chosen: every 10 seconds, see item 14
+  above).

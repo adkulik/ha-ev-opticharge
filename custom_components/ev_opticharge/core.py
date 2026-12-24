@@ -6,6 +6,8 @@ from math import ceil, floor
 DEFAULT_VOLTAGE = 230.0
 # Below this a voltage reading is not a plausible mains voltage.
 MIN_PLAUSIBLE_VOLTAGE = 100.0
+# Measured state of charge from which the battery counts as full.
+FULL_SOC = 99.5
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,10 @@ class Memory:
     seen_limit: float | None = None  # last limit the charger reported
     confirmed_at: float | None = None  # since when it reports set_value
     reduced_at: float | None = None  # last overload reduction
+    pause_request: bool | None = None  # unanswered: True pause, False resume
+    pause_request_at: float | None = None
+    # The switch showed the other state since the request, so a match is an answer.
+    pause_request_opposed: bool = False
 
 
 @dataclass(frozen=True)
@@ -288,6 +294,122 @@ def _towards_target(settings: Settings, r: Readings, m: Memory) -> int | None:
     return m.wanted
 
 
+def _at_minimum(settings: Settings, r: Readings, m: Memory) -> bool:
+    """Return whether the charger's limit cannot be lowered any further."""
+    reported = _reported_limit(r)
+    if reported is None:
+        return m.set_value == settings.charger_min
+    return reported <= settings.charger_min
+
+
+def _has_room(settings: Settings, r: Readings) -> bool:
+    """Return whether every phase has room for the charger at its minimum."""
+    if not r.currents or None in r.currents:
+        return False
+    return _excess(settings, r) <= -settings.charger_min
+
+
+def _track_pause_times(settings: Settings, r: Readings, m: Memory) -> Memory:
+    """Update since when the charger is at its minimum and since when it has room."""
+    at_min_since = free_since = None
+    if _at_minimum(settings, r, m):
+        at_min_since = r.now if m.at_min_since is None else m.at_min_since
+    if _has_room(settings, r):
+        free_since = r.now if m.free_since is None else m.free_since
+    return replace(m, at_min_since=at_min_since, free_since=free_since)
+
+
+def _request_timed_out(settings: Settings, r: Readings, m: Memory) -> bool:
+    """Return whether the pause switch had its time to follow the request."""
+    return r.now - m.pause_request_at >= settings.readback_timeout
+
+
+def _track_pause_switch(settings: Settings, r: Readings, m: Memory) -> Memory:
+    """Compare the pause switch with what this integration asked for."""
+    if r.allowed is None:
+        return m
+    if m.pause_request is None:
+        if r.allowed:  # a pause that was in effect was ended by someone else
+            return replace(m, paused_overload=False, paused_target=False)
+        return m
+    if r.allowed == m.pause_request:  # allowed is the opposite of paused
+        return replace(m, pause_request_opposed=True)
+    # A switch that never showed the other state may still follow an earlier
+    # command, so its match only counts after the timeout.
+    if m.pause_request_opposed or _request_timed_out(settings, r, m):
+        return replace(m, pause_request=None)
+    return m
+
+
+def _overload_pause(settings: Settings, r: Readings, m: Memory) -> bool:
+    """Return whether the charger has to be paused for an overload."""
+    if m.paused_overload:
+        return not (
+            m.free_since is not None
+            and r.now - m.free_since >= settings.resume_free
+            and r.now - m.paused_overload_at >= settings.min_pause
+        )
+    return (
+        r.charging
+        and _excess(settings, r) > 0
+        and m.at_min_since is not None
+        and r.now - m.at_min_since >= settings.min_before_pause
+    )
+
+
+def _target_pause(r: Readings, m: Memory) -> bool:
+    """Return whether the charger has to be paused for the charge target."""
+    if not r.to_target:
+        return False
+    known = [soc for soc in (r.soc, r.soc_estimate) if soc is not None]
+    if not known:
+        return m.paused_target
+    charging = r.charging if r.car_charging is None else r.car_charging
+    return (m.paused_target or charging) and max(known) >= r.target_soc
+
+
+def _update_pause(
+    settings: Settings, r: Readings, m: Memory
+) -> tuple[bool | None, list[str], Memory]:
+    """Return the pause command to send, the events and the new memory."""
+    m = _track_pause_times(settings, r, m)
+    if not (r.connected and settings.has_pause):
+        m = replace(m, paused_overload=False, paused_target=False, pause_request=None)
+        return None, [], m
+
+    m = _track_pause_switch(settings, r, m)
+    was_paused = m.paused_overload or m.paused_target
+    if r.allowed is False and not was_paused and m.pause_request is None:
+        return None, [], m  # paused by someone else
+
+    events = []
+    for_overload = _overload_pause(settings, r, m)
+    if for_overload != m.paused_overload:
+        events.append("overload_paused" if for_overload else "overload_resumed")
+        paused_at = r.now if for_overload else None
+        m = replace(m, paused_overload=for_overload, paused_overload_at=paused_at)
+    for_target = _target_pause(r, m)
+    if for_target and not m.paused_target:
+        events.append("target_reached")
+    m = replace(m, paused_target=for_target)
+
+    pause = for_overload or for_target
+    unanswered = (
+        m.pause_request is not None
+        and r.allowed == m.pause_request
+        and _request_timed_out(settings, r, m)
+    )
+    if pause == was_paused and not unanswered:
+        return None, events, m
+    m = replace(
+        m,
+        pause_request=pause,
+        pause_request_at=r.now,
+        pause_request_opposed=r.allowed == pause,
+    )
+    return pause, events, m
+
+
 def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
     """Return what to do for this snapshot, and the memory for the next one."""
     had_no_data = m.no_data
@@ -333,6 +455,14 @@ def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
             events.append("limit_not_applied")
         m = replace(m, set_value=value, set_at=r.now, confirmed_at=None)
 
+    pause, pause_events, m = _update_pause(settings, r, m)
+    events.extend(pause_events)
+
+    set_to_target = None
+    if not r.to_target and r.soc is not None and r.soc >= FULL_SOC:
+        set_to_target = True
+        events.append("target_reset")
+
     if not r.enabled:
         status = "off"
     elif not r.connected:
@@ -343,9 +473,16 @@ def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
         status = "reducing"
     else:
         status = "monitoring"
+    if status != "no_data":
+        if m.paused_overload:
+            status = "paused_overload"
+        elif m.paused_target:
+            status = "paused_target"
 
     decision = Decision(
         set_limit=value,
+        pause=pause,
+        set_to_target=set_to_target,
         status=status,
         target=target_current(settings, r),
         overload=overload,

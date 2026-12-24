@@ -2,33 +2,11 @@
 
 import pytest
 
-from custom_components.ev_opticharge.core import Memory, Readings, Settings, step
+from custom_components.ev_opticharge.core import Memory, Settings, step
+from tests.helpers import at, events, limits, run
 
 SETTINGS = Settings()
 WITH_POWER = Settings(has_power=True)
-
-
-def at(now, currents=(3, 3, 3), limit=16, **readings):
-    """Return a snapshot of a connected, idle car on a quiet house."""
-    return Readings(now=now, currents=currents, limit=limit, **readings)
-
-
-def run(settings, timeline, memory=None):
-    """Drive step through the readings; return the decisions and last memory."""
-    memory = memory or Memory()
-    decisions = []
-    for readings in timeline:
-        decision, memory = step(settings, readings, memory)
-        decisions.append(decision)
-    return decisions, memory
-
-
-def limits(decisions):
-    return [decision.set_limit for decision in decisions]
-
-
-def events(decisions):
-    return [decision.events for decision in decisions]
 
 
 # Overload
@@ -621,12 +599,3 @@ def test_overload_is_handled_after_manual_change():
     decisions, _ = run(SETTINGS, [at(t, (18,), 16) for t in (50, 64, 65)], memory)
 
     assert limits(decisions) == [None, None, 14]
-
-
-def test_pause_and_target_are_left_alone():
-    decisions, _ = run(
-        Settings(has_pause=True),
-        [at(t, (19,), 6, soc=100, charging=True) for t in (0, 15, 100)],
-    )
-
-    assert {(d.pause, d.set_to_target) for d in decisions} == {(None, None)}

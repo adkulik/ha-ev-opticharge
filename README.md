@@ -1,0 +1,225 @@
+# EV OptiCharge
+
+A Home Assistant custom integration that lowers an EV charger's current when
+your house connection gets close to its limit, pauses charging when an overload
+does not go away, and stops at a chosen state of charge.
+
+It needs no charger or meter specific code: you pick entities that your charger,
+meter and car integrations already provide.
+
+## Safety
+
+> **EV OptiCharge is experimental and does not replace hardware protection.**
+> Your installation must be safe without it: breakers, fuses and the charger's
+> own limits have to be set up correctly.
+>
+> It is tested against Home Assistant 2026.10 with automated tests only. **It has
+> not yet been run on a real installation.**
+
+Keep in mind:
+
+- It only regulates while Home Assistant is running. When it stops, or the
+  integration is removed or disabled, the charger keeps the last current limit
+  it was given. A pause stays in place too, except that removing the integration
+  turns the pause switch back on.
+- It reacts in seconds, not instantly: the limit is lowered after a phase has
+  been above the limit for 15 seconds, and the charger needs time to apply it.
+- A meter reading counts as missing only if it is unavailable, unknown or not a
+  number. A sensor that keeps showing an old value is believed.
+- Without a pause switch it cannot stop an overload that remains at the
+  charger's minimum current.
+
+This project is not affiliated with any charger or car maker.
+
+## What it does
+
+**Load regulation.** The house load on each phase is the measured current minus
+the charger's share. The charger gets what is left up to the phase limit, within
+its own minimum and maximum.
+
+- A phase above the limit for 15 seconds lowers the charger's limit by the
+  excess, in whole amps.
+- Outside an overload the limit moves only after the new value has been stable
+  for 60 seconds and at least 120 seconds after the previous change.
+- Every change is read back. A change that has not taken effect after
+  120 seconds is sent again, or dropped if there is no longer room for it.
+- If meter data is missing for more than 60 seconds (this also applies right
+  after Home Assistant starts), the charger is set to its minimum while a car is
+  connected, and a `no_data` event fires. With a power sensor configured, a
+  missing power reading during charging counts too.
+
+**Overload pause.** If the charger is charging, has been at its minimum for
+30 seconds, and a phase has been above the limit for at least 15 seconds,
+charging is paused. It
+resumes when every phase has had room for the minimum current for 2 minutes and
+the pause has lasted at least 3 minutes.
+
+**Charge target.** With "Charge to target" on, charging is paused when the state
+of charge reaches the target while the car is charging. It resumes when the state
+of charge is at least 1 point below the target, or when "Charge to target" is
+switched off. If there are two state of charge sensors, the higher value counts.
+A missing state of charge never pauses charging. With "Charge to target" off,
+it is switched back on once the main state of charge sensor shows 99.5 % or
+more.
+
+Unplugging the car ends the integration's pauses and resumes the charger. A
+pause that someone else made is left alone.
+
+**Time window.** With "Use time window" on, "Dynamic limit" is switched on at the
+window start and off at the window end. The end only switches off what the start
+switched on, so a "Dynamic limit" you switched on yourself stays on. It is on
+after setup: switch it off once if the window should control it. The window acts
+at its start and end times; turning it on in between changes nothing until the
+next one. Equal start and end times make an empty window.
+
+## Requirements
+
+- Home Assistant 2026.10 or newer.
+- One to three current sensors, one per phase of the house connection.
+- A `number` entity that sets the charger's maximum current in amps.
+- For pausing and the charge target: a `switch` entity where "on" allows
+  charging. For the charge target also a state of charge sensor in percent.
+
+## Installation
+
+The repository is added to the Marketplace as a custom repository.
+
+**Home Assistant 2026.11 or newer**
+
+1. Go to **Settings** > **Marketplace** and select **Add from link**. The
+   Marketplace asks you to connect a GitHub account if you have not yet.
+2. Enter `https://github.com/adkulik/ha-ev-opticharge` and select **Add**.
+3. Open EV OptiCharge and install it.
+4. Restart Home Assistant.
+
+**Home Assistant 2026.10 (HACS)**
+
+1. In HACS, open the menu and select **Custom repositories**.
+2. Add `https://github.com/adkulik/ha-ev-opticharge` with the type
+   **Integration**.
+3. Download EV OptiCharge and restart Home Assistant.
+
+Then go to **Settings** > **Devices & services** > **Add integration** and choose
+**EV OptiCharge**.
+
+## Configuration
+
+Setup has three steps. All of it can be changed later with **Configure** on the
+integration.
+
+### Charger and meter
+
+| Field | Description |
+| --- | --- |
+| Phase current sensors | One to three, one per phase. |
+| Charger current limit | The `number` entity that sets the charger's maximum current. One entry per entity. |
+| Phase limit | Highest current allowed on any phase. Default 16 A. |
+
+### Charger current range
+
+| Field | Description |
+| --- | --- |
+| Minimum current | Lowest current the charger accepts. Suggested from the number entity, otherwise 6 A. |
+| Maximum current | Highest current the charger may use. Suggested from the number entity, otherwise 16 A. |
+
+### Optional entities
+
+| Field | Description |
+| --- | --- |
+| Phase voltage sensors | In the same order as the current sensors. 230 V is assumed without them. |
+| Charger power sensor | Used to work out the charger's share of the phase currents. |
+| Charger status sensor | A `sensor` or `binary_sensor`. |
+| States meaning a car is connected | Required with a status sensor. |
+| States meaning the charger is charging | Required with a status sensor. |
+| Charger pause switch | On means charging is allowed. |
+| State of charge sensor | Battery level in percent. |
+| Estimated state of charge sensor | Second source for when the first updates rarely. |
+| Car charging state sensor | The car's own view of whether it is charging. |
+| States meaning the car is charging | Required with a car charging state sensor. |
+
+### Things to get right
+
+- **List the charger's "paused" status among the connected states.** Otherwise a
+  pause reads as unplugged, so the pause ends, and then happens again.
+- Enter states exactly as the sensor reports them (see Developer tools >
+  States).
+- **The entry is identified by the limit entity's ID.** If you rename that
+  entity, open the integration's options and select it again. Select any other
+  renamed entity again too.
+- Without a status sensor the car is assumed to be connected, and to be charging
+  unless the pause switch is off.
+- The charger is assumed to draw equally on every configured phase: the power
+  reading is divided between them, and without a power sensor the charger's
+  current limit is counted on each of them.
+
+## Entities
+
+| Entity | Type | Description |
+| --- | --- | --- |
+| Dynamic limit | switch | On: the current follows the house load. Off: the charger is held at its minimum while a car is connected. The overload pause works either way. Default on. |
+| Charge to target | switch | On: stop at the target. Off: charge to full. Default on. |
+| Use time window | switch | Lets the time window switch "Dynamic limit". Default off. |
+| Charge target | number | 10 to 100 %. Default 80 %. |
+| Window start | time | Default 22:00. |
+| Window end | time | Default 06:00. |
+| Target current | sensor | The charger current that fits beside the house load, in amps. |
+| Status | sensor | See below. |
+| Overload | binary sensor | A phase is above the limit right now. |
+
+The values you set are kept over restarts.
+
+### Status values
+
+| Value | Shown as | Meaning |
+| --- | --- | --- |
+| `off` | Off | "Dynamic limit" is off. |
+| `monitoring` | Monitoring | Regulating, no lasting overload. |
+| `reducing` | Reducing | A phase has been above the limit for 15 seconds or more. |
+| `waiting` | Waiting for a car | No car is connected. |
+| `paused_overload` | Paused: overload | Paused by the integration because of an overload. |
+| `paused_target` | Paused: target reached | Paused by the integration at the charge target. |
+| `no_data` | No data | Meter data has been missing for 60 seconds or more. |
+
+## Events
+
+The integration sends no notifications itself. It fires `ev_opticharge_event`
+with a `type` and the `entry_id`:
+
+| Type | When |
+| --- | --- |
+| `overload_paused` | Charging was paused because of an overload. |
+| `overload_resumed` | The overload pause ended with the car still connected. |
+| `target_reached` | The charge target was reached and charging is paused. |
+| `target_reset` | "Charge to target" was switched back on because the battery is full. |
+| `no_data` | Required readings have been missing for 60 seconds. |
+| `data_restored` | The readings are back. |
+| `limit_not_applied` | The charger did not apply a current limit within 120 seconds. |
+
+Example notification automation:
+
+```yaml
+alias: EV charging notifications
+triggers:
+  - trigger: event
+    event_type: ev_opticharge_event
+actions:
+  - action: notify.notify
+    data:
+      title: EV OptiCharge
+      message: "Charging event: {{ trigger.event.data.type }}"
+mode: queued
+```
+
+## Limitations
+
+- One charger per meter.
+- No solar surplus charging.
+
+## Support the project
+
+- [GitHub Sponsors](https://github.com/sponsors/adkulik)
+- [Buy Me a Coffee](https://buymeacoffee.com/adkulik)
+
+## Licence
+
+[MIT](LICENSE)

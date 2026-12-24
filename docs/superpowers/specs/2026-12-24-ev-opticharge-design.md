@@ -82,8 +82,8 @@ Optional:
 
 - Phase voltage sensors (default 230 V).
 - Charger power sensor. With it the house load is measured as phase current
-  minus the charger's share. Without it the regulator moves the limit by
-  the measured headroom only.
+  minus the charger's share. Without it the charger is assumed to draw its
+  current limit on every phase while charging.
 - Charger status sensor and the states that mean "car connected" and
   "charging".
 - Charger pause switch. Without it the integration cannot pause, and
@@ -112,12 +112,14 @@ Load regulation:
 - Target current is the phase limit minus the highest house load, clamped
   to the charger's range.
 - Down: if any phase is above the limit for 15 seconds, lower the limit at
-  once by the measured excess.
-- Up: only when the target has been stable for 60 seconds, at least 120
-  seconds have passed since the last change, and a power reading newer than
-  that change has arrived.
+  once by the measured excess, at most once every 20 seconds.
+- Otherwise (up, or down to the target): only when the target has been stable
+  for 60 seconds, at least 120 seconds have passed since the last change, the
+  last limit is confirmed and, while charging with a power sensor, a power
+  reading newer than the confirmation has arrived.
 - After every change the limit is read back. If it has not taken effect
-  after 120 seconds it is sent again.
+  after 120 seconds it is sent again; a raise that there is no longer room
+  for is given up, and under a lasting overload the minimum is sent.
 - If any required reading is unavailable for 60 seconds: set the charger to
   its minimum and report `no_data`.
 - Regulation only acts while a car is connected. Without a status sensor a
@@ -125,8 +127,8 @@ Load regulation:
 
 Overload pause:
 
-- If the charger has been at its minimum for 30 seconds and a phase is
-  still above the limit: pause, remember that this integration paused it.
+- If the charger has been at its minimum for 30 seconds and the overload has
+  lasted 15 seconds: pause, remember that this integration paused it.
 - Resume when every phase has had room for the minimum current for 2
   minutes and the pause has lasted at least 3 minutes.
 - Unplugging clears the pause.
@@ -135,17 +137,18 @@ Overload pause:
 Time window:
 
 - With the window enabled, the dynamic limit switches on at the start and
-  off at the end, but only switches off what the window switched on. A
-  manual change by the user takes over until the next window.
+  off at the end, but only switches off what the window switched on. A limit
+  switched off by hand is switched on again at the next start; one switched
+  on by hand stays on.
 
 Charge target:
 
 - When "Charge to target" is on and the higher of the two state of charge
   readings reaches the target while the car is charging: pause, remember
   that the target caused it.
-- Turning "Charge to target" off resumes a target pause, never an overload
-  pause.
-- When the measured state of charge reaches 100 with "Charge to target"
+- Turning "Charge to target" off, or a state of charge at least 1 point below
+  the target, resumes a target pause, never an overload pause.
+- When the measured state of charge reaches 99.5 with "Charge to target"
   off, it is switched back on.
 - Missing state of charge never pauses.
 - "The car is charging" comes from the car's charging-state sensor if
@@ -176,6 +179,32 @@ no reason remains.
 3. Run for a few weeks.
 4. Publish as experimental, with a clear statement that it does not replace
    hardware protection.
+
+## Changes during implementation
+
+1. Outside an overload the limit is lowered or raised only on a fresh power
+   reading and a confirmed (read-back) limit. The overload reduction works
+   from the measured excess and waits for neither; a lasting overload with a
+   limit still unconfirmed after the read-back timeout goes to the minimum.
+2. The overload pause requires the overload to have lasted the overload delay
+   (15 s) and the charger to have been at its minimum for 30 s. "At minimum"
+   also holds when the minimum was sent 120 s ago without confirmation.
+3. Unplugging ends this integration's pauses and resumes the charger once (the
+   command is repeated only if the switch does not follow).
+4. A target pause resumes when the state of charge is at least 1 point below
+   the target, or when "Charge to target" is switched off.
+5. A pause stays this integration's until the pause switch has read "on"
+   continuously for 120 s; a resume counts as done on the same condition.
+6. Time window: equal start and end is an empty window; gaps over 12 hours
+   change nothing; a limit switched on by hand is not switched off by the
+   window.
+7. The setup flow has three steps (entities, charger range, optional).
+8. With no status sensor the car is assumed connected, and charging unless the
+   pause switch is off. With a status sensor whose status is not yet known it
+   is connected, and charging only while a phase is over the limit.
+9. Replacing or removing the pause switch, or removing the entry, during a
+   pause of this integration turns the old switch back on once.
+10. Damaged or newer-version stored data is discarded and defaults are used.
 
 ## Left to the builder
 

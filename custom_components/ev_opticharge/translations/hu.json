@@ -1,0 +1,179 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Töltő és fogyasztásmérő",
+        "data": {
+          "current_sensors": "Fázisáram-érzékelők",
+          "limit_entity": "Töltő áramkorlátja",
+          "phase_limit": "Fázisonkénti korlát"
+        },
+        "data_description": {
+          "current_sensors": "A ház betáplálásának fázisonként egy érzékelője, egytől háromig.",
+          "limit_entity": "Az a number entitás, amellyel a töltő maximális árama állítható.",
+          "phase_limit": "A bármelyik fázison megengedett legnagyobb áramerősség."
+        }
+      },
+      "charger": {
+        "title": "A töltő áramtartománya",
+        "data": {
+          "charger_min": "Minimális áram",
+          "charger_max": "Maximális áram"
+        },
+        "data_description": {
+          "charger_min": "A legkisebb áramerősség, amelyet a töltő elfogad.",
+          "charger_max": "A legnagyobb áramerősség, amelyet a töltő használhat."
+        }
+      },
+      "optional": {
+        "title": "Opcionális entitások",
+        "description": "Amid nincs, azt hagyd üresen.",
+        "data": {
+          "voltage_sensors": "Fázisfeszültség-érzékelők",
+          "power_sensor": "Töltő teljesítményérzékelője",
+          "status_sensor": "Töltő állapotérzékelője",
+          "connected_states": "Csatlakoztatott autót jelző állapotok",
+          "charging_states": "Folyamatban lévő töltést jelző állapotok",
+          "pause_switch": "Töltő szüneteltető kapcsolója",
+          "soc_sensor": "Töltöttségi szint érzékelő",
+          "soc_estimate_sensor": "Becsült töltöttségi szint érzékelő",
+          "car_state_sensor": "Az autó töltési állapotának érzékelője",
+          "car_charging_states": "Az autó töltését jelző állapotok"
+        },
+        "data_description": {
+          "voltage_sensors": "Ugyanabban a sorrendben, mint az áramérzékelők. Nélkülük 230 V-tal számol.",
+          "power_sensor": "Ennek alapján választja szét a ház fogyasztását és a töltő részét.",
+          "status_sensor": "Nélküle úgy veszi, hogy mindig csatlakozik autó.",
+          "connected_states": "Minden állapotot pontosan úgy írj be, ahogy az állapotérzékelő jelzi.",
+          "charging_states": "Minden állapotot pontosan úgy írj be, ahogy az állapotérzékelő jelzi.",
+          "pause_switch": "Bekapcsolva a töltés engedélyezett. Nélküle a töltés nem szüneteltethető.",
+          "soc_sensor": "Az autó akkumulátorának töltöttsége százalékban.",
+          "soc_estimate_sensor": "Második forrás arra az esetre, ha az első ritkán frissül.",
+          "car_state_sensor": "Az autó saját jelzése arról, hogy tölt-e.",
+          "car_charging_states": "Minden állapotot pontosan úgy írj be, ahogy az autó érzékelője jelzi."
+        }
+      }
+    },
+    "error": {
+      "no_current_sensor": "Válassz ki legalább egy fázisáram-érzékelőt.",
+      "too_many_sensors": "Legfeljebb három érzékelőt válassz, fázisonként egyet.",
+      "min_above_max": "A minimális áram nem lehet nagyobb a maximálisnál.",
+      "states_required": "Adj meg legalább egy állapotot a kiválasztott érzékelőhöz."
+    },
+    "abort": {
+      "already_configured": "Ez a töltőáram-korlát már be van állítva.",
+      "already_in_progress": "Ennek a töltőáram-korlátnak a beállítása már folyamatban van."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Töltő és fogyasztásmérő",
+        "data": {
+          "current_sensors": "Fázisáram-érzékelők",
+          "limit_entity": "Töltő áramkorlátja",
+          "phase_limit": "Fázisonkénti korlát"
+        },
+        "data_description": {
+          "current_sensors": "A ház betáplálásának fázisonként egy érzékelője, egytől háromig.",
+          "limit_entity": "Az a number entitás, amellyel a töltő maximális árama állítható.",
+          "phase_limit": "A bármelyik fázison megengedett legnagyobb áramerősség."
+        }
+      },
+      "charger": {
+        "title": "A töltő áramtartománya",
+        "data": {
+          "charger_min": "Minimális áram",
+          "charger_max": "Maximális áram"
+        },
+        "data_description": {
+          "charger_min": "A legkisebb áramerősség, amelyet a töltő elfogad.",
+          "charger_max": "A legnagyobb áramerősség, amelyet a töltő használhat."
+        }
+      },
+      "optional": {
+        "title": "Opcionális entitások",
+        "description": "Amid nincs, azt hagyd üresen.",
+        "data": {
+          "voltage_sensors": "Fázisfeszültség-érzékelők",
+          "power_sensor": "Töltő teljesítményérzékelője",
+          "status_sensor": "Töltő állapotérzékelője",
+          "connected_states": "Csatlakoztatott autót jelző állapotok",
+          "charging_states": "Folyamatban lévő töltést jelző állapotok",
+          "pause_switch": "Töltő szüneteltető kapcsolója",
+          "soc_sensor": "Töltöttségi szint érzékelő",
+          "soc_estimate_sensor": "Becsült töltöttségi szint érzékelő",
+          "car_state_sensor": "Az autó töltési állapotának érzékelője",
+          "car_charging_states": "Az autó töltését jelző állapotok"
+        },
+        "data_description": {
+          "voltage_sensors": "Ugyanabban a sorrendben, mint az áramérzékelők. Nélkülük 230 V-tal számol.",
+          "power_sensor": "Ennek alapján választja szét a ház fogyasztását és a töltő részét.",
+          "status_sensor": "Nélküle úgy veszi, hogy mindig csatlakozik autó.",
+          "connected_states": "Minden állapotot pontosan úgy írj be, ahogy az állapotérzékelő jelzi.",
+          "charging_states": "Minden állapotot pontosan úgy írj be, ahogy az állapotérzékelő jelzi.",
+          "pause_switch": "Bekapcsolva a töltés engedélyezett. Nélküle a töltés nem szüneteltethető.",
+          "soc_sensor": "Az autó akkumulátorának töltöttsége százalékban.",
+          "soc_estimate_sensor": "Második forrás arra az esetre, ha az első ritkán frissül.",
+          "car_state_sensor": "Az autó saját jelzése arról, hogy tölt-e.",
+          "car_charging_states": "Minden állapotot pontosan úgy írj be, ahogy az autó érzékelője jelzi."
+        }
+      }
+    },
+    "error": {
+      "no_current_sensor": "Válassz ki legalább egy fázisáram-érzékelőt.",
+      "too_many_sensors": "Legfeljebb három érzékelőt válassz, fázisonként egyet.",
+      "min_above_max": "A minimális áram nem lehet nagyobb a maximálisnál.",
+      "states_required": "Adj meg legalább egy állapotot a kiválasztott érzékelőhöz.",
+      "already_configured": "Ez a töltőáram-korlát már be van állítva."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "overload": {
+        "name": "Túlterhelés"
+      }
+    },
+    "number": {
+      "charge_target": {
+        "name": "Töltési célérték"
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "Állapot",
+        "state": {
+          "off": "Kikapcsolva",
+          "monitoring": "Figyelés",
+          "reducing": "Áram csökkentése",
+          "waiting": "Autóra vár",
+          "paused_overload": "Szünetel: túlterhelés",
+          "paused_target": "Szünetel: célérték elérve",
+          "no_data": "Nincs adat"
+        }
+      },
+      "target_current": {
+        "name": "Célzott áramerősség"
+      }
+    },
+    "switch": {
+      "charge_to_target": {
+        "name": "Töltés a célértékig"
+      },
+      "dynamic_limit": {
+        "name": "Dinamikus korlátozás"
+      },
+      "use_window": {
+        "name": "Időablak használata"
+      }
+    },
+    "time": {
+      "window_end": {
+        "name": "Időablak vége"
+      },
+      "window_start": {
+        "name": "Időablak kezdete"
+      }
+    }
+  }
+}

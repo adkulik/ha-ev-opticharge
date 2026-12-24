@@ -212,6 +212,44 @@ only reported by the `no_data` event.
 | `paused_target` | Paused: target reached | Paused by the integration at the charge target. |
 | `no_data` | No data | Meter data has been missing for 60 seconds or more. |
 
+## Dashboard card
+
+![The EV OptiCharge card in a light and a dark theme](docs/images/card.png)
+
+The integration comes with its own dashboard card; there is nothing else to
+install. The picture is a rendering of the card outside Home Assistant.
+
+The card shows:
+
+- the status and one sentence on what is happening and why
+- one rail per phase: the solid part is the house, the hatched part is the
+  charger, and the vertical line is the per-phase limit; a phase above the
+  limit turns red
+- the three switches, and under **Settings** the charge target and the start
+  and end of the time window
+
+To add it, edit a dashboard, choose **Add card** and pick **EV OptiCharge**.
+With one EV OptiCharge set up there is nothing to configure. With several,
+choose the device in the card's editor. In YAML:
+
+```yaml
+type: custom:ev-opticharge-card
+device_id: <the ID of an EV OptiCharge device>  # only needed with several
+```
+
+Things to know:
+
+- The card shows the integration's own numbers. They are attributes of the
+  **Status** sensor (`phases`, `phase_limit`, `limit`, `soc` and a few more),
+  are updated every 10 seconds and are not kept in the history.
+- The target switch and slider only appear when a pause switch and a
+  state-of-charge sensor are configured, because the integration cannot stop
+  at a target without them.
+- After updating the integration, reload the browser tab or restart the
+  mobile app so that the new card is loaded.
+- If Home Assistant runs without its frontend, the card is skipped and a
+  warning is logged; charging control is not affected.
+
 ## Events
 
 The integration sends no notifications itself. It fires `ev_opticharge_event`

@@ -136,6 +136,24 @@ def house_load(settings: Settings, r: Readings) -> float | None:
     return max(loads)
 
 
+def phase_split(
+    settings: Settings, r: Readings
+) -> tuple[tuple[float | None, float | None, float | None], ...]:
+    """Return (current, house load, charger share) for each phase.
+
+    The share is the one the target current is computed with, but never more
+    than the phase current. A phase without a reading has no split.
+    """
+    split: list[tuple[float | None, float | None, float | None]] = []
+    for phase, current in enumerate(r.currents):
+        if current is None:
+            split.append((None, None, None))
+            continue
+        charger = min(_charger_share(settings, r, phase), max(current, 0))
+        split.append((current, current - charger, charger))
+    return tuple(split)
+
+
 def target_current(settings: Settings, r: Readings) -> int | None:
     """Return the charger limit that fits beside the house load."""
     load = house_load(settings, r)

@@ -20,18 +20,21 @@ from homeassistant.const import (
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_LIMIT_ENTITY,
     CONF_PAUSE_SWITCH,
+    CONF_SOC_ESTIMATE_SENSOR,
+    CONF_SOC_SENSOR,
     DEFAULT_TARGET_SOC,
     DEFAULT_WINDOW_END,
     DEFAULT_WINDOW_START,
     DOMAIN,
     EVENT,
 )
-from .core import Decision, Memory, step, window_step
+from .core import Decision, Memory, Readings, phase_split, step, window_step
 from .readings import SourceReader, settings_from
 from .storage import (
     UNSAVED_MEMORY,
@@ -56,6 +59,11 @@ MAX_WINDOW_GAP = 12 * 60 * 60
 type EvOptiChargeConfigEntry = ConfigEntry[Controller]
 
 
+def _amps(value: float | None) -> float | None:
+    """Round a current for display."""
+    return None if value is None else round(value, 1)
+
+
 class Controller:
     """Applies the core's decisions and keeps what it and the user set."""
 
@@ -77,6 +85,9 @@ class Controller:
         # Sent after each decision.
         self.signal = f"{DOMAIN}_{entry.entry_id}"
         self.decision = Decision()
+        # The load picture of the last decision, shown by the status sensor.
+        self._version: str | None = None
+        self.view: dict[str, Any] = self._view(None)
         self.enabled = True
         self.to_target = True
         self.target_soc: float = DEFAULT_TARGET_SOC
@@ -89,6 +100,8 @@ class Controller:
 
     async def async_start(self) -> None:
         """Load the stored state, take the first decision and start the tick."""
+        integration = await async_get_integration(self._hass, DOMAIN)
+        self._version = str(integration.version) if integration.version else None
         stored = await async_load_stored(self._store)
         paused = switch_with_pause(stored, self._options)
         if paused is not None and paused != self._options.get(CONF_PAUSE_SWITCH):
@@ -117,6 +130,49 @@ class Controller:
             setattr(self, name, value)
         self._update()
 
+    def _view(self, readings: Readings | None) -> dict[str, Any]:
+        """Return what the decision was taken on, for display."""
+        settings = self._settings
+        has_soc = bool(
+            self._options.get(CONF_SOC_SENSOR)
+            or self._options.get(CONF_SOC_ESTIMATE_SENSOR)
+        )
+        view: dict[str, Any] = {
+            "phases": [],
+            "phase_limit": settings.phase_limit,
+            "charger_min": settings.charger_min,
+            "charger_max": settings.charger_max,
+            "limit": None,
+            "soc": None,
+            "connected": None,
+            "charging": None,
+            "has_pause": settings.has_pause,
+            "has_target": settings.has_pause and has_soc,
+            "version": self._version,
+        }
+        if readings is None:
+            return view
+        levels = [
+            level
+            for level in (readings.soc, readings.soc_estimate)
+            if level is not None
+        ]
+        view |= {
+            "phases": [
+                {
+                    "current": _amps(current),
+                    "house": _amps(house),
+                    "charger": _amps(charger),
+                }
+                for current, house, charger in phase_split(settings, readings)
+            ],
+            "limit": _amps(readings.limit),
+            "soc": max(levels) if levels else None,
+            "connected": readings.connected,
+            "charging": readings.charging,
+        }
+        return view
+
     @callback
     def _tick(self, _now: datetime) -> None:
         """Handle the regular check."""
@@ -138,6 +194,7 @@ class Controller:
             target_soc=self.target_soc,
         )
         self.decision, self._memory = step(self._settings, readings, self._memory)
+        self.view = self._view(readings)
         self._apply(self.decision)
         self._save_changes()
         async_dispatcher_send(self._hass, self.signal)

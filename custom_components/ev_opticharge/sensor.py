@@ -1,5 +1,7 @@
 """Sensors of EV OptiCharge."""
 
+from typing import Any
+
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -52,8 +54,29 @@ class Status(EvOptiChargeEntity, SensorEntity):
 
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = STATUSES
+    # They change with every decision and only feed the dashboard card.
+    _unrecorded_attributes = frozenset(
+        {
+            "phases",
+            "phase_limit",
+            "charger_min",
+            "charger_max",
+            "limit",
+            "soc",
+            "connected",
+            "charging",
+            "has_pause",
+            "has_target",
+            "version",
+        }
+    )
 
     @property
     def native_value(self) -> str:
         """Return the status."""
         return self._controller.decision.status
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the load picture of the last decision."""
+        return self._controller.view

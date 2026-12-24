@@ -215,5 +215,11 @@
     "no_history": {
       "message": "Ehhez az érzékelőhöz nem volt elérhető előzmény, ezért a lista rövid lehet."
     }
+  },
+  "issues": {
+    "states_incomplete": {
+      "title": "A töltő olyan állapotot mutatott, ami nincs beállítva",
+      "description": "A töltő háromszor mutatta a(z) „{state}” állapotot közvetlenül azután, hogy az EV OptiCharge szüneteltette. Mostantól úgy számít, hogy „autó csatlakoztatva”, így a szünetet nem nézi az autó kihúzásának.\n\nA megerősítéshez nyisd meg az integráció beállításait, és vedd fel a(z) „{state}” állapotot a csatlakoztatott autót jelző állapotok közé."
+    }
   }
 }

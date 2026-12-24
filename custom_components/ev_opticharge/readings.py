@@ -1,0 +1,173 @@
+"""Reads the configured entities into the control core's settings and readings."""
+
+from collections.abc import Mapping
+from math import isfinite
+from typing import Any
+
+from homeassistant.const import (
+    ATTR_UNIT_OF_MEASUREMENT,
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    UnitOfElectricCurrent,
+    UnitOfElectricPotential,
+    UnitOfPower,
+)
+from homeassistant.core import HomeAssistant, State
+from homeassistant.util.unit_conversion import (
+    BaseUnitConverter,
+    ElectricCurrentConverter,
+    ElectricPotentialConverter,
+    PowerConverter,
+)
+
+from .const import (
+    CONF_CAR_CHARGING_STATES,
+    CONF_CAR_STATE_SENSOR,
+    CONF_CHARGER_MAX,
+    CONF_CHARGER_MIN,
+    CONF_CHARGING_STATES,
+    CONF_CONNECTED_STATES,
+    CONF_CURRENT_SENSORS,
+    CONF_LIMIT_ENTITY,
+    CONF_PAUSE_SWITCH,
+    CONF_PHASE_LIMIT,
+    CONF_POWER_SENSOR,
+    CONF_SOC_ESTIMATE_SENSOR,
+    CONF_SOC_SENSOR,
+    CONF_STATUS_SENSOR,
+    CONF_VOLTAGE_SENSORS,
+)
+from .core import Readings, Settings
+
+
+def settings_from(options: Mapping[str, Any]) -> Settings:
+    """Return the core's settings for the options of an entry."""
+    return Settings(
+        phase_limit=options[CONF_PHASE_LIMIT],
+        charger_min=options[CONF_CHARGER_MIN],
+        charger_max=options[CONF_CHARGER_MAX],
+        has_power=CONF_POWER_SENSOR in options,
+        has_pause=CONF_PAUSE_SWITCH in options,
+    )
+
+
+def _number(
+    state: State | None,
+    converter: type[BaseUnitConverter] | None = None,
+    unit: str | None = None,
+) -> float | None:
+    """Return the number a state holds, in the given unit; None if it has none.
+
+    A state without a unit is taken to be in the given one.
+    """
+    if state is None:
+        return None
+    try:
+        value = float(state.state)
+    except ValueError:  # includes unknown and unavailable
+        return None
+    if not isfinite(value):
+        return None
+    reported = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+    if converter is None or reported in (None, unit):
+        return value
+    if reported not in converter.VALID_UNITS:
+        return None
+    return converter.convert(value, reported, unit)
+
+
+class SourceReader:
+    """Takes snapshots of the configured entities."""
+
+    def __init__(self, hass: HomeAssistant, options: Mapping[str, Any]) -> None:
+        """Remember where to read."""
+        self._hass = hass
+        self._options = options
+        self._phase_limit = options[CONF_PHASE_LIMIT]
+        # Last known (connected, charging).
+        self._charger_status: tuple[bool, bool] | None = None
+
+    def read(self, now: float, **controls: Any) -> Readings:
+        """Return a snapshot; controls are the fields the user sets."""
+        options = self._options
+        currents = tuple(
+            _number(
+                self._hass.states.get(entity_id),
+                ElectricCurrentConverter,
+                UnitOfElectricCurrent.AMPERE,
+            )
+            for entity_id in options[CONF_CURRENT_SENSORS]
+        )
+        voltages = tuple(
+            _number(
+                self._hass.states.get(entity_id),
+                ElectricPotentialConverter,
+                UnitOfElectricPotential.VOLT,
+            )
+            for entity_id in options.get(CONF_VOLTAGE_SENSORS, ())
+        )
+        power = self._state(CONF_POWER_SENSOR)
+        power_w = _number(power, PowerConverter, UnitOfPower.WATT)
+        connected, charging = self._read_charger_status(currents)
+        return Readings(
+            now=now,
+            currents=currents,
+            voltages=voltages,
+            limit=_number(self._state(CONF_LIMIT_ENTITY)),
+            power_w=power_w,
+            power_at=None if power_w is None else power.last_reported.timestamp(),
+            connected=connected,
+            charging=charging,
+            allowed=self._read_allowed(),
+            soc=_number(self._state(CONF_SOC_SENSOR)),
+            soc_estimate=_number(self._state(CONF_SOC_ESTIMATE_SENSOR)),
+            car_charging=self._read_car_charging(),
+            **controls,
+        )
+
+    def _state(self, key: str) -> State | None:
+        """Return the state of a configured entity, None if there is none."""
+        entity_id = self._options.get(key)
+        return None if entity_id is None else self._hass.states.get(entity_id)
+
+    def _known(self, key: str) -> str | None:
+        """Return the state text of a configured entity, None if it is not known."""
+        state = self._state(key)
+        if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+            return None
+        return state.state
+
+    def _read_charger_status(
+        self, currents: tuple[float | None, ...]
+    ) -> tuple[bool, bool]:
+        """Return whether a car is connected and whether it is charging."""
+        if CONF_STATUS_SENSOR not in self._options:
+            return True, True
+
+        status = self._known(CONF_STATUS_SENSOR)
+        if status is not None:
+            charging = status in self._options.get(CONF_CHARGING_STATES, ())
+            connected = status in self._options.get(CONF_CONNECTED_STATES, ())
+            self._charger_status = (connected or charging, charging)
+        if self._charger_status is not None:
+            return self._charger_status
+
+        # Not known yet. Counting the charger's current as house load can only
+        # lower the target, but an overload may only be paused while charging.
+        overload = any(
+            current is not None and current > self._phase_limit for current in currents
+        )
+        return True, overload
+
+    def _read_allowed(self) -> bool | None:
+        """Return whether the pause switch allows charging."""
+        return {STATE_ON: True, STATE_OFF: False}.get(self._known(CONF_PAUSE_SWITCH))
+
+    def _read_car_charging(self) -> bool | None:
+        """Return whether the car says that it is charging."""
+        state = self._known(CONF_CAR_STATE_SENSOR)
+        if state is None:
+            return None
+        return state in self._options.get(CONF_CAR_CHARGING_STATES, ())

@@ -25,3 +25,9 @@ DEFAULT_PHASE_LIMIT = 16
 # Used when the limit entity does not tell a usable range.
 DEFAULT_CHARGER_MIN = 6
 DEFAULT_CHARGER_MAX = 16
+
+EVENT = f"{DOMAIN}_event"
+
+DEFAULT_TARGET_SOC = 80
+MIN_TARGET_SOC = 10
+MAX_TARGET_SOC = 100

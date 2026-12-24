@@ -92,6 +92,7 @@ class SourceReader:
     def read(self, now: float, **controls: Any) -> Readings:
         """Return a snapshot; controls are the fields the user sets."""
         options = self._options
+        allowed = self._read_allowed()
         currents = tuple(
             _number(
                 self._hass.states.get(entity_id),
@@ -110,7 +111,7 @@ class SourceReader:
         )
         power = self._state(CONF_POWER_SENSOR)
         power_w = _number(power, PowerConverter, UnitOfPower.WATT)
-        connected, charging = self._read_charger_status(currents)
+        connected, charging = self._read_charger_status(currents, allowed)
         return Readings(
             now=now,
             currents=currents,
@@ -120,7 +121,7 @@ class SourceReader:
             power_at=None if power_w is None else power.last_reported.timestamp(),
             connected=connected,
             charging=charging,
-            allowed=self._read_allowed(),
+            allowed=allowed,
             soc=_number(self._state(CONF_SOC_SENSOR)),
             soc_estimate=_number(self._state(CONF_SOC_ESTIMATE_SENSOR)),
             car_charging=self._read_car_charging(),
@@ -140,11 +141,12 @@ class SourceReader:
         return state.state
 
     def _read_charger_status(
-        self, currents: tuple[float | None, ...]
+        self, currents: tuple[float | None, ...], allowed: bool | None
     ) -> tuple[bool, bool]:
         """Return whether a car is connected and whether it is charging."""
         if CONF_STATUS_SENSOR not in self._options:
-            return True, True
+            # Assumed, but not while paused: the charger draws nothing then.
+            return True, allowed is not False
 
         status = self._known(CONF_STATUS_SENSOR)
         if status is not None:

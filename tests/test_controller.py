@@ -1,8 +1,10 @@
 """Tests of the controller, driven by entity states and time."""
 
 from datetime import time
+from unittest.mock import patch
 
 import pytest
+from homeassistant.config_entries import ConfigEntries, ConfigEntryState
 from homeassistant.exceptions import HomeAssistantError
 from pytest_homeassistant_custom_component.common import async_mock_service
 
@@ -240,6 +242,28 @@ async def test_overload_at_the_minimum_pauses_and_resumes(home):
     assert home.events == ["overload_paused", "overload_resumed"]
 
 
+async def test_limit_is_not_raised_while_paused_without_status_and_power(home):
+    home.set(LIMIT, 6)
+    home.currents(21, 3)
+    entry = await home.setup(WITH_PAUSE)
+    await home.advance(40)
+    assert len(home.pause_calls) == 1
+    home.set(PAUSE, "off")
+    home.currents(15, 3)
+    for _ in range(60):
+        await home.advance(10)
+        if home.limits:
+            home.set(LIMIT, home.limits[-1])
+    assert set(home.limits) <= {6}
+    assert status(entry) == "paused_overload"
+
+    home.currents(9, 3)
+    await home.advance(120)
+    assert home.resume_calls == []
+    await home.advance(10)
+    assert len(home.resume_calls) == 1
+
+
 async def test_reaching_the_target_pauses(home):
     entry = await home.setup(WITH_STATUS, WITH_PAUSE, WITH_SOC)
     home.set(SOC, 79)
@@ -470,6 +494,136 @@ async def test_damaged_storage_is_repaired(home, hass_storage):
     before = len(home.limits)
     await home.advance(30)
     assert home.limits[before:] == [8]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        {"version": 1, "data": {"memory": None}},
+        {"version": 1, "data": {"memory": 5}},
+        {"version": 1, "data": ["memory"]},
+        {"version": 99, "data": {"memory": {}}},
+    ],
+)
+async def test_unusable_storage_does_not_stop_the_regulation(
+    home, hass_storage, content
+):
+    key = "ev_opticharge.damaged"
+    hass_storage[key] = {"key": key, **content}
+    entry = await home.setup(WITH_STATUS, entry_id="damaged")
+    assert entry.state is ConfigEntryState.LOADED
+    home.currents(20, 3)
+    await home.advance(30)
+    assert home.limits == [12]
+
+
+async def test_failed_setup_leaves_no_tick_running(home):
+    with (
+        patch.object(
+            ConfigEntries, "async_forward_entry_setups", side_effect=ValueError
+        ),
+        pytest.raises(AssertionError),
+    ):
+        await home.setup(WITH_STATUS)
+    home.currents(20, 3)
+    await home.advance(60)
+    assert home.limits == []
+
+
+# A pause belongs to the switch it was made with
+
+OTHER_SWITCH = "switch.other_charger_charging"
+
+
+async def change_options(home, entry, remove=(), **changes):
+    """Change the options, which reloads the entry."""
+    options = {key: val for key, val in entry.options.items() if key not in remove}
+    home.hass.config_entries.async_update_entry(entry, options={**options, **changes})
+    await home.hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+
+
+def resumed(home):
+    """Return the switches that were told to resume."""
+    return [call.data["entity_id"] for call in home.resume_calls]
+
+
+async def test_replaced_pause_switch_is_released(home):
+    entry = await home.setup(WITH_STATUS, WITH_PAUSE)
+    await pause_for_overload(home)
+    home.set(OTHER_SWITCH, "off")  # by someone else
+    await change_options(home, entry, pause_switch=OTHER_SWITCH)
+    assert resumed(home) == [PAUSE]
+    assert status(entry) != "paused_overload"
+    home.currents(3, 3)
+    await home.advance(600)
+    assert resumed(home) == [PAUSE]
+
+
+async def test_removed_pause_switch_is_released(home):
+    entry = await home.setup(WITH_STATUS, WITH_PAUSE)
+    await pause_for_overload(home)
+    await change_options(home, entry, remove=[const.CONF_PAUSE_SWITCH])
+    assert resumed(home) == [PAUSE]
+    await home.advance(600)
+    assert resumed(home) == [PAUSE]
+
+
+async def test_changing_other_options_keeps_the_pause(home):
+    entry = await home.setup(WITH_STATUS, WITH_PAUSE)
+    await pause_for_overload(home)
+    await change_options(home, entry, phase_limit=17)
+    assert resumed(home) == []
+    assert status(entry) == "paused_overload"
+
+
+async def test_removing_the_entry_ends_its_pause(hass, home, hass_storage):
+    entry = await home.setup(WITH_STATUS, WITH_PAUSE)
+    await pause_for_overload(home)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert resumed(home) == []
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert resumed(home) == [PAUSE]
+    assert f"ev_opticharge.{entry.entry_id}" not in hass_storage
+
+
+async def test_removing_the_entry_removes_storage_when_the_resume_fails(
+    hass, home, hass_storage, caplog
+):
+    entry = await home.setup(WITH_STATUS, WITH_PAUSE)
+    await pause_for_overload(home)
+    async_mock_service(
+        hass, "switch", "turn_on", raise_exception=HomeAssistantError("cloud down")
+    )
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert "cloud down" in caplog.text
+    assert f"ev_opticharge.{entry.entry_id}" not in hass_storage
+
+
+async def test_pause_of_someone_else_is_left_alone(hass, home):
+    home.set(PAUSE, "off")
+    entry = await home.setup(WITH_STATUS, WITH_PAUSE)
+    await home.advance(10)
+    await change_options(home, entry, pause_switch=OTHER_SWITCH)
+    await change_options(home, entry, pause_switch=PAUSE)
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert resumed(home) == []
+
+
+async def test_replaced_limit_entity_starts_without_the_old_limit(home):
+    entry = await home.setup(WITH_STATUS)
+    home.currents(20, 3)
+    await home.advance(30)
+    assert home.limits == [12]  # never applied
+    home.currents(3, 3)
+    home.set("number.other_limit", 16)
+    await change_options(home, entry, limit_entity="number.other_limit")
+    await home.advance(200)
+    assert len(home.limit_calls) == 1
+    assert home.events == []
 
 
 async def test_removing_an_entry_removes_its_storage(hass, home, hass_storage):

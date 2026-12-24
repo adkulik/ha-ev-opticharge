@@ -1,5 +1,7 @@
 """Stores what has to survive a restart, and repairs it when it is loaded."""
 
+import logging
+from collections.abc import Mapping
 from dataclasses import fields, replace
 from datetime import time
 from math import isfinite
@@ -8,8 +10,16 @@ from typing import Any, get_args
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN, MAX_TARGET_SOC, MIN_TARGET_SOC
+from .const import (
+    CONF_LIMIT_ENTITY,
+    CONF_PAUSE_SWITCH,
+    DOMAIN,
+    MAX_TARGET_SOC,
+    MIN_TARGET_SOC,
+)
 from .core import Memory
+
+_LOGGER = logging.getLogger(__name__)
 
 STORAGE_VERSION = 1
 
@@ -25,11 +35,72 @@ CONTINUOUS_TIMERS = (
 )
 # Changes of these alone are not worth writing.
 UNSAVED_MEMORY = {*CONTINUOUS_TIMERS, "allowed_for"}
+# What the memory says about one entity and not about another one.
+MEMORY_OF_ENTITY = {
+    CONF_PAUSE_SWITCH: {
+        "paused_overload",
+        "paused_overload_at",
+        "paused_target",
+        "pause_request",
+        "pause_request_at",
+        "pause_request_opposed",
+        "allowed_for",
+        "allowed_at",
+    },
+    CONF_LIMIT_ENTITY: {
+        "set_value",
+        "set_at",
+        "seen_limit",
+        "confirmed_at",
+        "min_sent_at",
+        "reduced_at",
+    },
+}
 
 
 def entry_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
     """Return the store of an entry."""
     return Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry_id}")
+
+
+async def async_load_stored(store: Store[dict[str, Any]]) -> dict[str, Any]:
+    """Return what is stored, or nothing if it cannot be used.
+
+    Regulation has to start in any case, so no failure may get out.
+    """
+    try:
+        stored = await store.async_load()
+    except Exception:
+        _LOGGER.exception("Loading %s failed, starting with defaults", store.key)
+        return {}
+    if stored is None:
+        return {}
+    if not isinstance(stored, dict):
+        _LOGGER.error("The content of %s is damaged, starting with defaults", store.key)
+        return {}
+    return stored
+
+
+def _stored_memory(stored: dict[str, Any]) -> dict[str, Any]:
+    """Return the stored memory as it is, empty if it is damaged."""
+    memory = stored.get("memory")
+    return memory if isinstance(memory, dict) else {}
+
+
+def switch_with_pause(stored: dict[str, Any], options: Mapping[str, Any]) -> str | None:
+    """Return the switch on which this integration holds a pause, if any.
+
+    An unanswered request counts too, as the switch may still be off.
+    """
+    memory = _stored_memory(stored)
+    if not (
+        memory.get("paused_overload") is True
+        or memory.get("paused_target") is True
+        or isinstance(memory.get("pause_request"), bool)
+    ):
+        return None
+    switch = stored.get(CONF_PAUSE_SWITCH, options.get(CONF_PAUSE_SWITCH))
+    return switch if isinstance(switch, str) else None
 
 
 def _fits(value: Any, kind: Any) -> bool:
@@ -40,12 +111,19 @@ def _fits(value: Any, kind: Any) -> bool:
     return type(value) in kinds
 
 
-def restore_memory(data: dict[str, Any], now: float) -> Memory:
+def restore_memory(
+    stored: dict[str, Any], options: Mapping[str, Any], now: float
+) -> Memory:
     """Return the stored memory in a form that the core can continue with.
 
+    What it says about an entity that is not configured any more is dropped.
     A time that is missing or in the future becomes now, so that the waiting
     time it stands for starts over.
     """
+    data = _stored_memory(stored)
+    for key, names in MEMORY_OF_ENTITY.items():
+        if key in stored and stored[key] != options.get(key):
+            data = {name: value for name, value in data.items() if name not in names}
     values = {
         field.name: data[field.name]
         for field in fields(Memory)

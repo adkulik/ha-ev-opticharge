@@ -1,10 +1,20 @@
 """EV OptiCharge: keep EV charging under the connection's current limit."""
 
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
+import logging
+
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    EVENT_HOMEASSISTANT_STOP,
+    SERVICE_TURN_ON,
+    Platform,
+)
 from homeassistant.core import Event, HomeAssistant
 
 from .controller import Controller, EvOptiChargeConfigEntry
-from .storage import entry_store
+from .storage import async_load_stored, entry_store, switch_with_pause
+
+_LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [
     Platform.BINARY_SENSOR,
@@ -21,7 +31,11 @@ async def async_setup_entry(
     """Set up an entry."""
     controller = entry.runtime_data = Controller(hass, entry)
     await controller.async_start()
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except BaseException:
+        await controller.async_stop()
+        raise
 
     async def async_stop(_event: Event) -> None:
         """Stop with Home Assistant, which does not unload its entries."""
@@ -47,8 +61,19 @@ async def async_unload_entry(
 async def async_remove_entry(
     hass: HomeAssistant, entry: EvOptiChargeConfigEntry
 ) -> None:
-    """Remove what is stored for an entry."""
-    await entry_store(hass, entry.entry_id).async_remove()
+    """End a pause of this integration and remove what is stored for the entry."""
+    store = entry_store(hass, entry.entry_id)
+    stored = await async_load_stored(store)
+    await store.async_remove()
+    paused = switch_with_pause(stored, entry.options)
+    if paused is None:
+        return
+    try:
+        await hass.services.async_call(
+            SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: paused}, blocking=True
+        )
+    except Exception as err:  # noqa: BLE001 - any integration may be behind it
+        _LOGGER.warning("Resuming charging with %s failed: %r", paused, err)
 
 
 async def _async_reload(hass: HomeAssistant, entry: EvOptiChargeConfigEntry) -> None:

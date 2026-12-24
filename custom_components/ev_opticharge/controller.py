@@ -33,7 +33,14 @@ from .const import (
 )
 from .core import Decision, Memory, step, window_step
 from .readings import SourceReader, settings_from
-from .storage import UNSAVED_MEMORY, entry_store, restore_memory, restore_values
+from .storage import (
+    UNSAVED_MEMORY,
+    async_load_stored,
+    entry_store,
+    restore_memory,
+    restore_values,
+    switch_with_pause,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -80,11 +87,14 @@ class Controller:
 
     async def async_start(self) -> None:
         """Load the stored state, take the first decision and start the tick."""
-        if (stored := await self._store.async_load()) is not None:
-            now = dt_util.utcnow().timestamp()
-            self._memory = restore_memory(stored.get("memory", {}), now)
-            for name, value in restore_values(stored).items():
-                setattr(self, name, value)
+        stored = await async_load_stored(self._store)
+        paused = switch_with_pause(stored, self._options)
+        if paused is not None and paused != self._options.get(CONF_PAUSE_SWITCH):
+            self._call(SWITCH_DOMAIN, SERVICE_TURN_ON, paused, {})
+        now = dt_util.utcnow().timestamp()
+        self._memory = restore_memory(stored, self._options, now)
+        for name, value in restore_values(stored).items():
+            setattr(self, name, value)
         self._update()
         self._cancel_tick = async_track_time_interval(self._hass, self._tick, TICK)
 
@@ -153,6 +163,9 @@ class Controller:
             "window_end": self.window_end.isoformat(),
             "by_window": self.by_window,
             "window_checked": self.window_checked,
+            # The entities that the memory is about.
+            CONF_PAUSE_SWITCH: self._options.get(CONF_PAUSE_SWITCH),
+            CONF_LIMIT_ENTITY: self._options[CONF_LIMIT_ENTITY],
             "memory": asdict(self._memory),
         }
 
@@ -178,25 +191,27 @@ class Controller:
             self._call(
                 NUMBER_DOMAIN,
                 SERVICE_SET_VALUE,
-                CONF_LIMIT_ENTITY,
+                self._options[CONF_LIMIT_ENTITY],
                 {ATTR_VALUE: decision.set_limit},
             )
         if decision.pause is not None:
             service = SERVICE_TURN_OFF if decision.pause else SERVICE_TURN_ON
-            self._call(SWITCH_DOMAIN, service, CONF_PAUSE_SWITCH, {})
+            self._call(SWITCH_DOMAIN, service, self._options[CONF_PAUSE_SWITCH], {})
         for event in decision.events:
             self._hass.bus.async_fire(
                 EVENT, {"type": event, "entry_id": self._entry.entry_id}
             )
 
     @callback
-    def _call(self, domain: str, service: str, key: str, data: dict[str, Any]) -> None:
-        """Call a service on a configured entity without waiting for it.
+    def _call(
+        self, domain: str, service: str, entity_id: str, data: dict[str, Any]
+    ) -> None:
+        """Call a service on an entity without waiting for it.
 
         Each call has its own task, so that a slow or failing one holds up
         neither the next decision nor a pause.
         """
-        data = {ATTR_ENTITY_ID: self._options[key], **data}
+        data = {ATTR_ENTITY_ID: entity_id, **data}
         self._entry.async_create_task(
             self._hass, self._async_call(domain, service, data)
         )

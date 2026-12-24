@@ -420,6 +420,25 @@ def test_full_battery_switches_the_target_back_on(settings):
     assert pauses(decisions) == [None] * 3
 
 
+@pytest.mark.parametrize(
+    "between",
+    [
+        pytest.param({"soc": 100}, id="switch-seen-on"),
+        pytest.param({"soc": 99, "to_target": False}, id="battery-was-lower"),
+    ],
+)
+def test_target_is_switched_back_on_once(between):
+    full = {"soc": 100, "to_target": False, "charging": False}
+    timeline = [car(t, **full) for t in (0, 10, 20)]
+    timeline += [car(30, **{**full, "soc": None}), car(40, **full)]
+    timeline += [car(50, **{"charging": False, **between}), car(60, **full)]
+
+    decisions, _ = run(SETTINGS, timeline)
+
+    assert [d.set_to_target for d in decisions] == [True] + [None] * 5 + [True]
+    assert all_events(decisions) == ["target_reset"] * 2
+
+
 @pytest.mark.parametrize("soc", [None, 90])
 def test_estimate_alone_does_not_switch_the_target_back_on(soc):
     decisions, _ = run(SETTINGS, [car(0, soc=soc, soc_estimate=100, to_target=False)])
@@ -440,7 +459,8 @@ def test_foreign_pause_is_never_resumed():
 
 
 def test_pause_by_hand_after_a_resume_is_left_alone():
-    timeline = [paused(180), car(200, allowed=True), *map(paused, (210, 400, 600))]
+    timeline = [paused(180), car(200, allowed=True), car(320, allowed=True)]
+    timeline += [paused(t) for t in (330, 500, 700)]
 
     decisions, _ = run(SETTINGS, timeline, overload_paused(free_since=10))
 
@@ -448,22 +468,104 @@ def test_pause_by_hand_after_a_resume_is_left_alone():
 
 
 def test_overload_after_a_resume_by_hand_pauses_again():
-    timeline = [car(t, OVER, allowed=True) for t in (60, 70, 75)]
+    timeline = [car(t, OVER, allowed=True) for t in (60, 75, 179, 180, 190)]
 
     decisions, memory = run(SETTINGS, timeline, overload_paused())
 
-    assert commands(decisions, timeline) == [(75, True)]
+    assert commands(decisions, timeline) == [(180, True)]
     assert all_events(decisions) == ["overload_paused"]
-    assert memory.paused_overload_at == 75
+    assert memory.paused_overload_at == 180
 
 
 def test_resume_by_hand_ends_the_pause():
-    timeline = [car(t, allowed=True) for t in (60, 300)]
+    timeline = [car(t, allowed=True) for t in (60, 179, 180, 400)]
 
     decisions, _ = run(SETTINGS, timeline, overload_paused())
 
     assert commands(decisions, timeline) == []
-    assert statuses(decisions) == ["monitoring"] * 2
+    assert statuses(decisions) == ["paused_overload"] * 2 + ["monitoring"] * 2
+
+
+# A switch that briefly shows an old state
+
+
+@pytest.mark.parametrize("charging", [False, True])
+@pytest.mark.parametrize(
+    ("memory", "later", "resumed_at"),
+    [
+        pytest.param(target_paused, {"to_target": False}, 40, id="target-off"),
+        pytest.param(target_paused, {"connected": False}, 40, id="target-unplugged"),
+        pytest.param(overload_paused, {}, 180, id="overload-over"),
+    ],
+)
+def test_pause_is_still_ours_after_a_flip(memory, later, resumed_at, charging):
+    timeline = [paused(10), car(20, charging=charging, allowed=True), paused(30)]
+    timeline += [paused(t, **later) for t in (40, 150, 180) if t <= resumed_at]
+
+    decisions, _ = run(SETTINGS, timeline, memory())
+
+    assert commands(decisions, timeline) == [(resumed_at, False)]
+    assert "overload_paused" not in all_events(decisions)
+    assert "target_reached" not in all_events(decisions)
+
+
+def test_pause_is_still_ours_when_unplugged_during_a_flip():
+    timeline = [at(20, connected=False, allowed=True)]
+    timeline += [paused(t, connected=False) for t in (30, 139, 140)]
+
+    decisions, _ = run(SETTINGS, timeline, target_paused())
+
+    assert commands(decisions, timeline) == [(140, False)]
+
+
+@pytest.mark.parametrize(
+    ("back_at", "repeated_at"),
+    [
+        pytest.param(110, 130, id="before-the-timeout"),
+        pytest.param(200, 200, id="after-the-timeout"),
+    ],
+)
+def test_resume_is_repeated_after_a_flip(back_at, repeated_at):
+    off = {"to_target": False}
+    timeline = [paused(10, **off), car(100, allowed=True, **off)]
+    timeline += [paused(t, **off) for t in range(back_at, 211, 10)]
+
+    decisions, _ = run(SETTINGS, timeline, target_paused())
+
+    assert commands(decisions, timeline) == [(10, False), (repeated_at, False)]
+
+
+def test_resume_is_done_after_the_switch_held():
+    off = {"to_target": False}
+    timeline = [paused(10, **off)]
+    timeline += [car(t, allowed=True, **off) for t in (100, 219)]
+    timeline += [paused(230, **off)]
+    decisions, _ = run(SETTINGS, timeline, target_paused())
+    assert commands(decisions, timeline) == [(10, False), (230, False)]
+
+    timeline[2] = car(220, allowed=True, **off)
+    decisions, _ = run(SETTINGS, timeline, target_paused())
+    assert commands(decisions, timeline) == [(10, False)]
+
+
+def test_unknown_switch_state_neither_counts_nor_resets():
+    timeline = [
+        at(now, soc=80, allowed=allowed)
+        for now, allowed in (
+            (60, True),
+            (100, True),
+            (110, None),
+            (300, None),
+            (310, True),
+            (389, True),
+            (390, True),
+        )
+    ]
+
+    decisions, _ = run(SETTINGS, timeline, target_paused())
+
+    assert commands(decisions, timeline) == []
+    assert statuses(decisions) == ["paused_target"] * 6 + ["monitoring"]
 
 
 # Slow or lost commands

@@ -78,6 +78,9 @@ class Memory:
     # The switch showed the other state since the request, so a match is an answer.
     pause_request_opposed: bool = False
     min_sent_at: float | None = None  # first sending of an unconfirmed minimum
+    allowed_for: float = 0  # how long the pause switch has read "allowed"
+    allowed_at: float | None = None  # last reading, if it was "allowed"
+    target_reset: bool = False  # switching "Charge to target" on was requested
 
 
 @dataclass(frozen=True)
@@ -348,20 +351,33 @@ def _request_timed_out(settings: Settings, r: Readings, m: Memory) -> bool:
 
 
 def _track_pause_switch(settings: Settings, r: Readings, m: Memory) -> Memory:
-    """Compare the pause switch with what this integration asked for."""
-    if r.allowed is None:
+    """Compare the pause switch with what this integration asked for.
+
+    The switch may show an old state for a moment, so charging only counts as
+    allowed again once it has read so for the read-back timeout. Until then a
+    pause stays ours, and a resume may have to be repeated.
+    """
+    if r.allowed is None:  # neither counts nor restarts the time
+        return replace(m, allowed_at=None)
+
+    if not r.allowed:
+        m = replace(m, allowed_for=0, allowed_at=None)
+        # A switch that never showed the other state may still follow an earlier
+        # command, so its match only counts after the timeout.
+        if m.pause_request and (
+            m.pause_request_opposed or _request_timed_out(settings, r, m)
+        ):
+            return replace(m, pause_request=None)
         return m
-    if m.pause_request is None:
-        if r.allowed:  # a pause that was in effect was ended by someone else
-            return replace(m, paused_overload=False, paused_target=False)
-        return m
-    if r.allowed == m.pause_request:  # allowed is the opposite of paused
+
+    since_last = 0 if m.allowed_at is None else r.now - m.allowed_at
+    m = replace(m, allowed_for=m.allowed_for + since_last, allowed_at=r.now)
+    if m.pause_request:
         return replace(m, pause_request_opposed=True)
-    # A switch that never showed the other state may still follow an earlier
-    # command, so its match only counts after the timeout.
-    if m.pause_request_opposed or _request_timed_out(settings, r, m):
-        return replace(m, pause_request=None)
-    return m
+    if m.allowed_for < settings.readback_timeout:
+        return m
+    # Our resume is done, or someone else ended our pause.
+    return replace(m, paused_overload=False, paused_target=False, pause_request=None)
 
 
 def _overload_pause(settings: Settings, r: Readings, m: Memory) -> bool:
@@ -401,7 +417,7 @@ def _update_pause(
     m = _track_pause_times(settings, r, m)
     if not settings.has_pause:
         m = replace(m, paused_overload=False, paused_target=False, pause_request=None)
-        return None, [], m
+        return None, [], replace(m, allowed_at=None)
 
     m = _track_pause_switch(settings, r, m)
     was_paused = m.paused_overload or m.paused_target
@@ -433,11 +449,21 @@ def _update_pause(
         pause_request=pause,
         pause_request_at=r.now,
         pause_request_opposed=r.allowed == pause,
+        allowed_for=0,
     )
     if not r.connected and r.allowed is not False:
         # Nothing to resume yet; the retry handles a pause that still lands.
         return None, events, m
     return pause, events, m
+
+
+def _update_target_reset(r: Readings, m: Memory) -> tuple[bool | None, Memory]:
+    """Return True once when a full battery ends charging past the target."""
+    if r.to_target or (r.soc is not None and r.soc < FULL_SOC):
+        return None, replace(m, target_reset=False)
+    if r.soc is None or m.target_reset:
+        return None, m
+    return True, replace(m, target_reset=True)
 
 
 def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
@@ -488,9 +514,8 @@ def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
     pause, pause_events, m = _update_pause(settings, r, m)
     events.extend(pause_events)
 
-    set_to_target = None
-    if not r.to_target and r.soc is not None and r.soc >= FULL_SOC:
-        set_to_target = True
+    set_to_target, m = _update_target_reset(r, m)
+    if set_to_target:
         events.append("target_reset")
 
     if not r.enabled:

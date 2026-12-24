@@ -108,7 +108,8 @@ Optional:
 Load regulation:
 
 - House load per phase is the measured current minus the charger's share
-  when the charger is charging and a power sensor is configured.
+  when the charger is charging: from the power reading, or without a power
+  sensor the charger's current limit.
 - Target current is the phase limit minus the highest house load, clamped
   to the charger's range.
 - Down: if any phase is above the limit for 15 seconds, lower the limit at

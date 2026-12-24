@@ -23,6 +23,8 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
+          # Remove once the integration has a brand icon.
+          ignore: brands
 
   tests:
     runs-on: ubuntu-latest

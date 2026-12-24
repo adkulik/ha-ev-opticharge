@@ -99,6 +99,8 @@ The repository is added to the Marketplace as a custom repository.
    **Integration**.
 3. Download EV OptiCharge and restart Home Assistant.
 
+**Not yet done:** the integration has no icon yet.
+
 Then go to **Settings** > **Devices & services** > **Add integration** and choose
 **EV OptiCharge**.
 

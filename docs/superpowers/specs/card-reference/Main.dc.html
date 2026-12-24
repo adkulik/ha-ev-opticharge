@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<title>EV OptiCharge kártya</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500&display=swap">
+<style>
+body{margin:0}
+.oc-light{--page:#eef1f3;--card:#ffffff;--ink:#1b2428;--soft:#566269;--line:#dde3e6;--track:#e7ecee;--house:#5b6b7a;--chg:#0f8f6f;--chg2:#7fdcb6;--limit:#1b2428;--ok-bg:#dff5ea;--ok-fg:#0b5d47;--warn-bg:#fbeacb;--warn-fg:#6b4300;--bad:#c62f2f;--bad2:#f0a3a3;--off-bg:#e7ecee;--off-fg:#465157;--chip:#f2f5f6;--chip-on:#0e5a55;--chip-on-fg:#ffffff}
+.oc-dark{--page:#101416;--card:#1b2124;--ink:#e9eef0;--soft:#a3b0b6;--line:#2c3539;--track:#2a3337;--house:#8fa0b0;--chg:#3fbf97;--chg2:#17604d;--limit:#e9eef0;--ok-bg:#12382e;--ok-fg:#8fe6c4;--warn-bg:#3d2e0c;--warn-fg:#f3cf85;--bad:#f0625f;--bad2:#7a2422;--off-bg:#2a3337;--off-fg:#b7c2c7;--chip:#242c30;--chip-on:#72e6a0;--chip-on-fg:#0b2a22}
+.oc-chip:focus-visible,.oc-more:focus-visible{outline:2px solid var(--chg);outline-offset:2px}
+@media (prefers-reduced-motion: reduce){.oc-seg{transition:none !important}}
+</style>
+</helmet>
+<div class="{{themeClass}}" style="width: 480px; height: 640px; box-sizing: border-box; padding: 32px; background: var(--page); font-family: Roboto, system-ui, sans-serif; color: var(--ink)">
+<div style="background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px 20px 16px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 12px">
+<h1 style="margin: 0; font-size: 18px; font-weight: 500; letter-spacing: 0">EV OptiCharge</h1>
+<span style="{{statusStyle}}">{{statusText}}</span>
+</div>
+<p style="margin: -6px 0 0; font-size: 15px; line-height: 1.4; color: var(--soft)">{{sentence}}</p>
+<div style="position: relative; display: flex; flex-direction: column; gap: 10px; padding-top: 2px">
+<sc-for list="{{rails}}" as="r" hint-placeholder-count="3">
+<div style="display: grid; grid-template-columns: 24px minmax(0, 1fr) 40px; align-items: center; column-gap: 10px">
+<span style="font-size: 13px; color: var(--soft)">{{r.name}}</span>
+<div style="position: relative; height: 16px; background: var(--track); border-radius: 3px">
+<div style="display: flex; height: 100%; border-radius: 3px; overflow: hidden">
+<div class="oc-seg" style="{{r.houseStyle}}"></div>
+<div class="oc-seg" style="{{r.chargerStyle}}"></div>
+</div>
+<div aria-hidden="true" style="position: absolute; left: 80%; top: -4px; bottom: -4px; width: 2px; background: var(--limit)"></div>
+</div>
+<span style="{{r.valStyle}}">{{r.total}} A</span>
+</div>
+</sc-for>
+<div style="display: grid; grid-template-columns: 24px minmax(0, 1fr) 40px; column-gap: 10px; font-size: 12px; color: var(--soft)">
+<span></span>
+<div style="position: relative; display: flex; gap: 14px; align-items: center">
+<span style="display: inline-flex; align-items: center; gap: 5px"><span aria-hidden="true" style="width: 12px; height: 8px; border-radius: 2px; background: var(--house)"></span>ház</span>
+<span style="display: inline-flex; align-items: center; gap: 5px"><span aria-hidden="true" style="width: 12px; height: 8px; border-radius: 2px; background: repeating-linear-gradient(135deg, var(--chg) 0 4px, var(--chg2) 4px 7px)"></span>töltő</span>
+<span style="position: absolute; left: 80%; transform: translateX(-100%); padding-right: 6px; white-space: nowrap">16 A korlát</span>
+</div>
+<span></span>
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--line); padding-top: 14px">
+<sc-for list="{{chips}}" as="c" hint-placeholder-count="3">
+<button type="button" class="oc-chip" aria-pressed="{{c.pressed}}" onClick="{{c.pick}}" style="{{c.style}}">{{c.label}}</button>
+</sc-for>
+</div>
+<button type="button" class="oc-more" aria-expanded="{{openAttr}}" onClick="{{toggleOpen}}" style="align-self: flex-start; min-height: 44px; margin: -8px 0 -8px -8px; padding: 0 8px; border: 0; background: none; color: var(--soft); font: inherit; font-size: 14px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px">
+<svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="{{chevStyle}}"><path d="M3 5l4 4 4-4"/></svg>
+Beállítások
+</button>
+<sc-if value="{{open}}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-direction: column; gap: 14px; font-size: 14px">
+<div style="display: grid; grid-template-columns: 92px minmax(0, 1fr) 48px; align-items: center; column-gap: 10px">
+<label for="oc-target" style="color: var(--soft)">Célérték</label>
+<input id="oc-target" type="range" min="50" max="100" step="5" value="{{target}}" onChange="{{setTarget}}" style="width: 100%; height: 44px; accent-color: var(--chg)">
+<span style="text-align: right; font-variant-numeric: tabular-nums">{{target}} %</span>
+</div>
+<div style="display: grid; grid-template-columns: 92px minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; column-gap: 10px">
+<span style="color: var(--soft)">Időablak</span>
+<input type="time" aria-label="Időablak kezdete" defaultValue="22:00" style="min-width: 0; height: 44px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--chip); color: var(--ink); font: inherit">
+<span style="color: var(--soft)">és</span>
+<input type="time" aria-label="Időablak vége" defaultValue="06:00" style="min-width: 0; height: 44px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--chip); color: var(--ink); font: inherit">
+</div>
+<p style="margin: 0; font-size: 13px; line-height: 1.45; color: var(--soft)">{{windowHint}}</p>
+</div>
+</sc-if>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"scene":{"editor":"enum","options":["charging","overload"],"default":"charging"},"startOpen":{"editor":"boolean","default":true},"$preview":{"width":480,"height":640}}'>
+class Component extends DCLogic {
+renderVals() {
+const p = this.props;
+const st = this.state || {};
+const scene = p.scene ?? 'charging';
+const on = st.on ?? true;
+const toTarget = st.toTarget ?? true;
+const useWindow = st.useWindow ?? false;
+const open = st.open ?? (p.startOpen ?? true);
+const target = st.target ?? 80;
+const limit = 16;
+const soc = 64;
+const house = scene === 'overload' ? [5, 2, 11] : [5, 2, 7];
+const amps = !on ? 6 : 9;
+const pct = (v) => Math.round((v / (limit * 1.25)) * 1000) / 10;
+const rails = ['L1', 'L2', 'L3'].map((name, i) => {
+const total = house[i] + amps;
+const over = total > limit;
+const hatch = over
+? 'repeating-linear-gradient(135deg, var(--bad) 0 4px, var(--bad2) 4px 7px)'
+: 'repeating-linear-gradient(135deg, var(--chg) 0 4px, var(--chg2) 4px 7px)';
+return {
+name,
+total,
+houseStyle: 'width: ' + pct(house[i]) + '%; background: var(--house); transition: width 400ms ease',
+chargerStyle: 'width: ' + pct(amps) + '%; background: ' + hatch + '; transition: width 400ms ease',
+valStyle: 'text-align: right; font-size: 14px; font-variant-numeric: tabular-nums; font-weight: ' + (over ? 500 : 400) + '; color: ' + (over ? 'var(--bad)' : 'var(--ink)')
+};
+});
+const anyOver = rails.some((r) => r.total > limit);
+let tone = 'ok';
+let statusText = 'Követi a terhelést';
+let sentence = toTarget
+? amps + ' A-rel tölt, ' + soc + ' %-ról ' + target + ' %-ig.'
+: amps + ' A-rel tölt, ' + soc + ' %-nál tart. Nincs megállási cél.';
+if (!on) {
+tone = 'off';
+statusText = 'Kikapcsolva';
+sentence = 'A töltő a legkisebb áramon áll (6 A), a terhelést nem követi.';
+} else if (anyOver) {
+tone = 'warn';
+statusText = 'Visszavesz';
+sentence = 'Az L3 fázis 4 A-rel a korlát fölött van, a töltő 6 A-re csökken.';
+}
+const pill = { ok: ['var(--ok-bg)', 'var(--ok-fg)'], warn: ['var(--warn-bg)', 'var(--warn-fg)'], off: ['var(--off-bg)', 'var(--off-fg)'] }[tone];
+const chip = (label, active, key) => ({
+label,
+pressed: active ? 'true' : 'false',
+pick: () => this.setState({ [key]: !active }),
+style: 'min-height: 44px; padding: 0 14px; border-radius: 22px; font: inherit; font-size: 14px; cursor: pointer; border: 1px solid ' + (active ? 'var(--chip-on)' : 'var(--line)') + '; background: ' + (active ? 'var(--chip-on)' : 'var(--chip)') + '; color: ' + (active ? 'var(--chip-on-fg)' : 'var(--ink)')
+});
+return {
+themeClass: p.dark ? 'oc-dark' : 'oc-light',
+statusText,
+statusStyle: 'flex: none; font-size: 13px; font-weight: 500; padding: 5px 10px; border-radius: 6px; background: ' + pill[0] + '; color: ' + pill[1],
+sentence,
+rails,
+chips: [
+chip('Dinamikus korlátozás', on, 'on'),
+chip('Cél: ' + target + ' %', toTarget, 'toTarget'),
+chip('Időablak', useWindow, 'useWindow')
+],
+open,
+openAttr: open ? 'true' : 'false',
+toggleOpen: () => this.setState({ open: !open }),
+chevStyle: 'transition: transform 150ms ease; transform: rotate(' + (open ? 180 : 0) + 'deg)',
+target,
+setTarget: (e) => this.setState({ target: Number(e.target.value) }),
+windowHint: useWindow
+? 'A dinamikus korlátozás 22:00-kor bekapcsol, 06:00-kor kikapcsol.'
+: 'Az időablak ki van kapcsolva, a dinamikus korlátozást kézzel állítod.'
+};
+}
+}
+</script>
+</body>
+</html>

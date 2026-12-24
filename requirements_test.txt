@@ -1,3 +1,5 @@
 pytest
 ruff
 pytest-homeassistant-custom-component==0.13.375
+# The integration depends on the frontend; its version comes from the constraints.
+home-assistant-frontend

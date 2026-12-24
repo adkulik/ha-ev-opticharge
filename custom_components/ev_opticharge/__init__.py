@@ -11,6 +11,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import Event, HomeAssistant
 
+from .card import async_register_card
 from .controller import Controller, EvOptiChargeConfigEntry
 from .storage import async_load_stored, entry_store, switch_with_pause
 
@@ -29,6 +30,10 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: EvOptiChargeConfigEntry
 ) -> bool:
     """Set up an entry."""
+    try:
+        await async_register_card(hass)
+    except Exception as err:  # noqa: BLE001 - the card is optional, charging is not
+        _LOGGER.warning("The dashboard card could not be set up: %r", err)
     controller = entry.runtime_data = Controller(hass, entry)
     await controller.async_start()
     try:

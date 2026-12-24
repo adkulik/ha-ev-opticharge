@@ -1,6 +1,7 @@
 """Control core of EV OptiCharge: plain Python, no Home Assistant imports."""
 
 from dataclasses import dataclass, replace
+from datetime import time
 from math import ceil, floor
 
 DEFAULT_VOLTAGE = 230.0
@@ -10,6 +11,7 @@ MIN_PLAUSIBLE_VOLTAGE = 100.0
 FULL_SOC = 99.5
 # How far, in percentage points, it has to drop to end a target pause.
 TARGET_HYSTERESIS = 1.0
+DAY_SECONDS = 24 * 60 * 60
 
 
 @dataclass(frozen=True)
@@ -544,3 +546,46 @@ def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
         events=tuple(events),
     )
     return decision, m
+
+
+def _seconds_after(since: time, until: time) -> int:
+    """Return the whole seconds on a clock face from one time to the next."""
+    hours = until.hour - since.hour
+    minutes = hours * 60 + until.minute - since.minute
+    return (minutes * 60 + until.second - since.second) % DAY_SECONDS
+
+
+def window_step(
+    use_window: bool,
+    start: time,
+    end: time,
+    now: time,
+    previous: time,
+    enabled: bool,
+    by_window: bool,
+) -> tuple[bool, bool]:
+    """Return (enabled, by_window) after the time from previous to now.
+
+    by_window says that the window switched the dynamic limit on; the caller
+    clears it when the user switches by hand. A boundary counts when it is
+    later than previous and not later than now.
+    """
+    elapsed = _seconds_after(previous, now)
+    # Times of day cannot tell a long gap from a clock that was set back, as at
+    # the end of summer time, so more than half a day counts as set back.
+    if not use_window or start == end or elapsed > DAY_SECONDS / 2:
+        return enabled, by_window
+
+    crossed = []
+    for boundary, is_start in ((start, True), (end, False)):
+        offset = _seconds_after(previous, boundary)
+        if 0 < offset <= elapsed:
+            crossed.append((offset, is_start))
+
+    # In the order they passed, as a long gap can hold both.
+    for _, is_start in sorted(crossed):
+        if is_start and not enabled:
+            enabled, by_window = True, True
+        elif not is_start and by_window:
+            enabled, by_window = False, False
+    return enabled, by_window

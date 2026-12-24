@@ -5,7 +5,11 @@ from unittest.mock import patch
 import pytest
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.selector import SelectSelector
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.components.recorder.common import (
+    async_wait_recording_done,
+)
 
 from custom_components.ev_opticharge.const import (
     CONF_CAR_CHARGING_STATES,
@@ -30,6 +34,13 @@ OTHER_LIMIT = "number.other_charger_limit"
 REQUIRED = {CONF_CURRENT_SENSORS: CURRENTS, CONF_LIMIT_ENTITY: LIMIT}
 RANGE = {CONF_CHARGER_MIN: 6, CONF_CHARGER_MAX: 16}
 OPTIONS = {**REQUIRED, CONF_PHASE_LIMIT: 16, **RANGE}
+STATUS = "sensor.charger_status"
+CAR_STATE = "sensor.car_state"
+CHARGER_STATES = {
+    CONF_CONNECTED_STATES: ["connected", "charging"],
+    CONF_CHARGING_STATES: ["charging"],
+}
+CAR_STATES = {CONF_CAR_CHARGING_STATES: ["charging"]}
 
 
 @pytest.fixture(autouse=True)
@@ -106,16 +117,17 @@ async def test_user_flow_keeps_optional_fields(hass):
     optional = {
         CONF_VOLTAGE_SENSORS: ["sensor.phase_1_voltage"],
         CONF_POWER_SENSOR: "sensor.charger_power",
-        CONF_STATUS_SENSOR: "sensor.charger_status",
-        CONF_CONNECTED_STATES: ["connected", "charging"],
-        CONF_CHARGING_STATES: ["charging"],
+        CONF_STATUS_SENSOR: STATUS,
         CONF_PAUSE_SWITCH: "switch.charger_pause",
     }
     result = await start(hass, REQUIRED)
     result = await submit(hass, result, RANGE)
     result = await submit(hass, result, optional)
+    assert result["step_id"] == "charger_states"
+    result = await submit(hass, result, CHARGER_STATES)
 
-    assert result["options"] == {**OPTIONS, **optional}
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"] == {**OPTIONS, **optional, **CHARGER_STATES}
 
 
 @pytest.mark.parametrize("limit_state", [None, {}])
@@ -164,20 +176,6 @@ async def test_min_above_max(hass):
         (
             {CONF_VOLTAGE_SENSORS: [f"sensor.phase_{n}_voltage" for n in range(4)]},
             {CONF_VOLTAGE_SENSORS: "too_many_sensors"},
-        ),
-        (
-            {CONF_STATUS_SENSOR: "sensor.charger_status"},
-            {
-                CONF_CONNECTED_STATES: "states_required",
-                CONF_CHARGING_STATES: "states_required",
-            },
-        ),
-        (
-            {
-                CONF_CAR_STATE_SENSOR: "sensor.car_state",
-                CONF_CAR_CHARGING_STATES: [" "],
-            },
-            {CONF_CAR_CHARGING_STATES: "states_required"},
         ),
     ],
 )
@@ -280,3 +278,222 @@ async def test_range_suggestion_outside_form_bounds(hass):
     result = await start(hass, REQUIRED)
 
     assert suggested(result) == {CONF_CHARGER_MIN: 6, CONF_CHARGER_MAX: 16}
+
+
+# Choosing the states
+
+
+def offered(result, field):
+    """Return the states a field of a form offers."""
+    selector = result["data_schema"].schema[field]
+    assert isinstance(selector, SelectSelector)
+    assert selector.config["multiple"] is True
+    assert selector.config["custom_value"] is True
+    return list(selector.config["options"])
+
+
+async def to_optional(hass):
+    """Go through the first two steps of the user flow."""
+    result = await start(hass, REQUIRED)
+    return await submit(hass, result, RANGE)
+
+
+async def options_to_optional(hass, entry):
+    """Go through the first two steps of the options flow."""
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await submit_options(hass, result, {**REQUIRED, CONF_PHASE_LIMIT: 16})
+    return await submit_options(hass, result, RANGE)
+
+
+async def test_the_states_of_the_status_sensor_are_offered(hass):
+    hass.states.async_set(
+        STATUS, "paused", {"options": ["ready", "charging", "paused"]}
+    )
+    result = await to_optional(hass)
+
+    result = await submit(hass, result, {CONF_STATUS_SENSOR: STATUS})
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "charger_states"
+    for field in (CONF_CONNECTED_STATES, CONF_CHARGING_STATES):
+        assert offered(result, field) == ["ready", "charging", "paused"]
+    placeholders = result["description_placeholders"]
+    assert placeholders["current"] == "paused"
+    assert placeholders["sensor"] == STATUS
+    assert placeholders["history_note"] != ""  # no recorder in this test
+
+
+async def test_a_sensor_without_a_state_says_so(hass):
+    result = await to_optional(hass)
+    result = await submit(hass, result, {CONF_STATUS_SENSOR: STATUS})
+
+    assert result["step_id"] == "charger_states"
+    assert offered(result, CONF_CONNECTED_STATES) == []
+    assert result["description_placeholders"]["current"] not in ("", "None", "unknown")
+
+
+async def test_a_state_can_be_typed(hass):
+    hass.states.async_set(STATUS, "ready")
+    result = await to_optional(hass)
+    result = await submit(hass, result, {CONF_STATUS_SENSOR: STATUS})
+
+    typed = {
+        CONF_CONNECTED_STATES: ["never seen yet ", "charging"],
+        CONF_CHARGING_STATES: ["charging"],
+    }
+    result = await submit(hass, result, typed)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"][CONF_CONNECTED_STATES] == ["never seen yet", "charging"]
+
+
+@pytest.mark.parametrize(
+    ("chosen", "errors"),
+    [
+        (
+            {CONF_CONNECTED_STATES: [], CONF_CHARGING_STATES: ["charging"]},
+            {CONF_CONNECTED_STATES: "states_required"},
+        ),
+        (
+            {CONF_CONNECTED_STATES: ["connected"], CONF_CHARGING_STATES: [" "]},
+            {CONF_CHARGING_STATES: "states_required"},
+        ),
+        (
+            {},
+            {
+                CONF_CONNECTED_STATES: "states_required",
+                CONF_CHARGING_STATES: "states_required",
+            },
+        ),
+    ],
+)
+async def test_both_charger_lists_are_required(hass, chosen, errors):
+    result = await to_optional(hass)
+    result = await submit(hass, result, {CONF_STATUS_SENSOR: STATUS})
+
+    result = await submit(hass, result, chosen)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "charger_states"
+    assert result["errors"] == errors
+
+
+async def test_without_text_sensors_there_are_no_state_steps(hass):
+    result = await to_optional(hass)
+    result = await submit(hass, result, {CONF_PAUSE_SWITCH: "switch.charger_pause"})
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    for key in (CONF_CONNECTED_STATES, CONF_CHARGING_STATES, CONF_CAR_CHARGING_STATES):
+        assert key not in result["options"]
+
+
+async def test_the_car_sensor_has_its_own_step(hass):
+    hass.states.async_set(CAR_STATE, "idle", {"options": ["idle", "charging"]})
+    result = await to_optional(hass)
+    result = await submit(hass, result, {CONF_CAR_STATE_SENSOR: CAR_STATE})
+
+    assert result["step_id"] == "car_states"
+    assert offered(result, CONF_CAR_CHARGING_STATES) == ["idle", "charging"]
+    assert result["description_placeholders"]["current"] == "idle"
+
+    result = await submit(hass, result, {CONF_CAR_CHARGING_STATES: []})
+    assert result["errors"] == {CONF_CAR_CHARGING_STATES: "states_required"}
+
+    result = await submit(hass, result, CAR_STATES)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"] == {
+        **OPTIONS,
+        CONF_CAR_STATE_SENSOR: CAR_STATE,
+        **CAR_STATES,
+    }
+
+
+async def test_both_sensors_give_both_steps(hass):
+    result = await to_optional(hass)
+    result = await submit(
+        hass, result, {CONF_STATUS_SENSOR: STATUS, CONF_CAR_STATE_SENSOR: CAR_STATE}
+    )
+    assert result["step_id"] == "charger_states"
+    result = await submit(hass, result, CHARGER_STATES)
+    assert result["step_id"] == "car_states"
+    result = await submit(hass, result, CAR_STATES)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"] == {
+        **OPTIONS,
+        CONF_STATUS_SENSOR: STATUS,
+        CONF_CAR_STATE_SENSOR: CAR_STATE,
+        **CHARGER_STATES,
+        **CAR_STATES,
+    }
+
+
+FULL = {
+    **OPTIONS,
+    CONF_STATUS_SENSOR: STATUS,
+    CONF_CAR_STATE_SENSOR: CAR_STATE,
+    **CHARGER_STATES,
+    **CAR_STATES,
+}
+
+
+async def test_saving_the_options_untouched_changes_nothing(hass):
+    hass.states.async_set(STATUS, "ready")
+    entry = await add_entry(hass, FULL)
+
+    result = await options_to_optional(hass, entry)
+    result = await submit_options(hass, result, suggested(result))
+    assert result["step_id"] == "charger_states"
+    assert suggested(result) == CHARGER_STATES
+    # What was saved stays on offer, though the sensor never showed it here.
+    assert offered(result, CONF_CONNECTED_STATES) == ["ready", "connected", "charging"]
+    result = await submit_options(hass, result, suggested(result))
+    assert result["step_id"] == "car_states"
+    assert suggested(result) == CAR_STATES
+    result = await submit_options(hass, result, suggested(result))
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == FULL
+
+
+async def test_removing_the_status_sensor_drops_its_lists(hass):
+    entry = await add_entry(hass, FULL)
+
+    result = await options_to_optional(hass, entry)
+    result = await submit_options(hass, result, {CONF_CAR_STATE_SENSOR: CAR_STATE})
+    assert result["step_id"] == "car_states"
+    await submit_options(hass, result, CAR_STATES)
+
+    assert entry.options == {**OPTIONS, CONF_CAR_STATE_SENSOR: CAR_STATE, **CAR_STATES}
+
+
+async def test_another_status_sensor_starts_with_nothing_chosen(hass):
+    other = "sensor.other_charger_status"
+    hass.states.async_set(other, "idle")
+    entry = await add_entry(hass, FULL)
+
+    result = await options_to_optional(hass, entry)
+    result = await submit_options(
+        hass, result, {CONF_STATUS_SENSOR: other, CONF_CAR_STATE_SENSOR: CAR_STATE}
+    )
+
+    assert result["step_id"] == "charger_states"
+    assert suggested(result) == {}
+    assert offered(result, CONF_CONNECTED_STATES) == ["idle"]
+
+
+@pytest.mark.with_recorder
+async def test_recorded_states_are_offered_without_a_note(hass):
+    for state in ("ready", "charging", "paused"):
+        hass.states.async_set(STATUS, state)
+    await async_wait_recording_done(hass)
+    result = await to_optional(hass)
+
+    result = await submit(hass, result, {CONF_STATUS_SENSOR: STATUS})
+
+    assert set(offered(result, CONF_CONNECTED_STATES)) == {
+        "ready",
+        "charging",
+        "paused",
+    }
+    assert result["description_placeholders"]["history_note"] == ""

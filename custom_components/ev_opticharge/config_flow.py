@@ -18,9 +18,11 @@ from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
-    TextSelector,
-    TextSelectorConfig,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
 )
+from homeassistant.helpers.translation import async_get_translations
 
 from .const import (
     CONF_CAR_CHARGING_STATES,
@@ -45,6 +47,7 @@ from .const import (
     MAX_PHASES,
     TITLE,
 )
+from .states import async_known_states
 
 
 def _entity(domain: str | list[str], multiple: bool = False) -> EntitySelector:
@@ -65,7 +68,6 @@ def _amps(maximum: int) -> NumberSelector:
     )
 
 
-STATES = TextSelector(TextSelectorConfig(multiple=True))
 MAX_CHARGER_AMPS = 80
 CHARGER_AMPS = _amps(MAX_CHARGER_AMPS)
 
@@ -87,21 +89,20 @@ OPTIONAL_SCHEMA = vol.Schema(
         vol.Optional(CONF_VOLTAGE_SENSORS): _entity("sensor", multiple=True),
         vol.Optional(CONF_POWER_SENSOR): _entity("sensor"),
         vol.Optional(CONF_STATUS_SENSOR): _entity(["sensor", "binary_sensor"]),
-        vol.Optional(CONF_CONNECTED_STATES): STATES,
-        vol.Optional(CONF_CHARGING_STATES): STATES,
         vol.Optional(CONF_PAUSE_SWITCH): _entity("switch"),
         vol.Optional(CONF_SOC_SENSOR): _entity("sensor"),
         vol.Optional(CONF_SOC_ESTIMATE_SENSOR): _entity("sensor"),
         vol.Optional(CONF_CAR_STATE_SENSOR): _entity(["sensor", "binary_sensor"]),
-        vol.Optional(CONF_CAR_CHARGING_STATES): STATES,
     }
 )
 # A sensor with a text state is of no use without the states that matter.
 STATES_OF_SENSOR = {
-    CONF_CONNECTED_STATES: CONF_STATUS_SENSOR,
-    CONF_CHARGING_STATES: CONF_STATUS_SENSOR,
-    CONF_CAR_CHARGING_STATES: CONF_CAR_STATE_SENSOR,
+    CONF_STATUS_SENSOR: (CONF_CONNECTED_STATES, CONF_CHARGING_STATES),
+    CONF_CAR_STATE_SENSOR: (CONF_CAR_CHARGING_STATES,),
 }
+# Shown where a sensor has no state or no history, if no translation is found.
+NO_STATE = "\u2014"
+NO_HISTORY = "No history was available for this sensor."
 
 
 def _range_of(hass: HomeAssistant, entity_id: str) -> dict[str, int]:
@@ -130,22 +131,40 @@ def _required_errors(user_input: Mapping[str, Any]) -> dict[str, str]:
 
 def _optional_values(user_input: Mapping[str, Any]) -> dict[str, Any]:
     """Return the optional fields that hold a value."""
-    values = dict(user_input)
-    for key in STATES_OF_SENSOR:
-        values[key] = [s.strip() for s in values.get(key, []) if s.strip()]
-    return {key: value for key, value in values.items() if value}
+    return {key: value for key, value in user_input.items() if value}
 
 
 def _optional_errors(values: Mapping[str, Any]) -> dict[str, str]:
     """Check the step with the optional fields."""
-    errors = {
-        states: "states_required"
-        for states, sensor in STATES_OF_SENSOR.items()
-        if sensor in values and states not in values
-    }
     if len(values.get(CONF_VOLTAGE_SENSORS, [])) > MAX_PHASES:
-        errors[CONF_VOLTAGE_SENSORS] = "too_many_sensors"
-    return errors
+        return {CONF_VOLTAGE_SENSORS: "too_many_sensors"}
+    return {}
+
+
+def _chosen_states(user_input: Mapping[str, Any], fields: tuple[str, ...]) -> dict:
+    """Return the states chosen for each field, tidied and without repeats."""
+    return {
+        field: list(
+            dict.fromkeys(
+                text for text in (s.strip() for s in user_input.get(field, [])) if text
+            )
+        )
+        for field in fields
+    }
+
+
+def _states_schema(fields: tuple[str, ...], states: list[str]) -> vol.Schema:
+    """Return a form to choose states from, where others can be typed too."""
+    selector = SelectSelector(
+        SelectSelectorConfig(
+            options=states,
+            multiple=True,
+            custom_value=True,
+            mode=SelectSelectorMode.DROPDOWN,
+        )
+    )
+    # Optional, so that an empty choice is answered with this flow's own error.
+    return vol.Schema({vol.Optional(field): selector for field in fields})
 
 
 class _SettingsSteps:
@@ -222,9 +241,81 @@ class _SettingsSteps:
             values = _optional_values(user_input)
             errors = _optional_errors(values)
             if not errors:
-                return self._async_save({**self._options, **values})
+                self._options.update(values)
+                return await self._async_next_states_step(None)
         suggested = self._saved if user_input is None else user_input
         return self._form("optional", OPTIONAL_SCHEMA, suggested, errors)
+
+    async def _async_next_states_step(self, after: str | None) -> ConfigFlowResult:
+        """Go to the next sensor whose states have to be chosen, or save."""
+        sensors = list(STATES_OF_SENSOR)
+        for sensor in sensors[sensors.index(after) + 1 if after else 0 :]:
+            if sensor in self._options:
+                if sensor == CONF_STATUS_SENSOR:
+                    return await self.async_step_charger_states()
+                return await self.async_step_car_states()
+        return self._async_save(self._options)
+
+    async def _async_states_step(
+        self, step_id: str, sensor: str, user_input: dict[str, Any] | None
+    ) -> ConfigFlowResult:
+        """Ask which states of a sensor mean what."""
+        fields = STATES_OF_SENSOR[sensor]
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            chosen = _chosen_states(user_input, fields)
+            errors = {
+                field: "states_required"
+                for field, states in chosen.items()
+                if not states
+            }
+            if not errors:
+                self._options.update(chosen)
+                return await self._async_next_states_step(sensor)
+
+        entity_id = self._options[sensor]
+        # What was chosen for another sensor says nothing about this one.
+        saved = self._saved if self._saved.get(sensor) == entity_id else {}
+        kept = [state for field in fields for state in saved.get(field, [])]
+        known = await async_known_states(self.hass, entity_id, kept)
+        texts = await async_get_translations(
+            self.hass, self.hass.config.language, "exceptions", {DOMAIN}
+        )
+
+        def text(key: str, default: str) -> str:
+            return texts.get(f"component.{DOMAIN}.exceptions.{key}.message", default)
+
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=self.add_suggested_values_to_schema(
+                _states_schema(fields, known.states),
+                saved if user_input is None else user_input,
+            ),
+            errors=errors,
+            description_placeholders={
+                "sensor": entity_id,
+                "current": known.current or text("no_state_now", NO_STATE),
+                "history_note": (
+                    "" if known.history_read else text("no_history", NO_HISTORY)
+                ),
+            },
+        )
+
+    async def async_step_charger_states(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask which states of the charger mean connected and charging."""
+        return await self._async_states_step(
+            "charger_states", CONF_STATUS_SENSOR, user_input
+        )
+
+    async def async_step_car_states(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask which states of the car mean charging."""
+        return await self._async_states_step(
+            "car_states", CONF_CAR_STATE_SENSOR, user_input
+        )
 
     def _async_save(self, options: dict[str, Any]) -> ConfigFlowResult:
         """Store the settings and end the flow."""

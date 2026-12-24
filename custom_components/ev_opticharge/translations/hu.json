@@ -32,25 +32,41 @@
           "voltage_sensors": "Fázisfeszültség-érzékelők",
           "power_sensor": "Töltő teljesítményérzékelője",
           "status_sensor": "Töltő állapotérzékelője",
-          "connected_states": "Csatlakoztatott autót jelző állapotok",
-          "charging_states": "Folyamatban lévő töltést jelző állapotok",
           "pause_switch": "Töltő szüneteltető kapcsolója",
           "soc_sensor": "Töltöttségiszint-érzékelő",
           "soc_estimate_sensor": "Becsült töltöttségiszint-érzékelő",
-          "car_state_sensor": "Az autó töltési állapotának érzékelője",
-          "car_charging_states": "Az autó töltését jelző állapotok"
+          "car_state_sensor": "Az autó töltési állapotának érzékelője"
         },
         "data_description": {
           "voltage_sensors": "Ugyanabban a sorrendben, mint az áramérzékelők. Nélkülük 230 V-tal számol.",
           "power_sensor": "Ennek alapján választja szét a ház fogyasztását és a töltő részét. Ha sem teljesítmény-, sem állapotérzékelő nincs megadva, az integráció csak a már bekövetkezett túlterhelésre reagál.",
-          "status_sensor": "Nélküle úgy veszi, hogy mindig csatlakozik autó. Ha sem állapot-, sem teljesítményérzékelő nincs megadva, az integráció csak a már bekövetkezett túlterhelésre reagál.",
-          "connected_states": "Minden állapotot pontosan úgy írj be, ahogy az állapotérzékelő jelzi. Add meg a töltő szüneteltetett állapotát is, különben a szünet az autó kihúzásának számít, és újra meg újra megismétlődik.",
-          "charging_states": "Minden állapotot pontosan úgy írj be, ahogy az állapotérzékelő jelzi.",
+          "status_sensor": "Nélküle úgy veszi, hogy mindig csatlakozik autó. Ha sem állapot-, sem teljesítményérzékelő nincs megadva, az integráció csak a már bekövetkezett túlterhelésre reagál. Az állapotait a következő lépésben választod ki.",
           "pause_switch": "Bekapcsolva a töltés engedélyezett. Nélküle a töltés nem szüneteltethető.",
           "soc_sensor": "Az autó akkumulátorának töltöttsége százalékban.",
           "soc_estimate_sensor": "Második forrás arra az esetre, ha az első ritkán frissül.",
-          "car_state_sensor": "Az autó saját jelzése arról, hogy tölt-e.",
-          "car_charging_states": "Minden állapotot pontosan úgy írj be, ahogy az autó érzékelője jelzi."
+          "car_state_sensor": "Az autó saját jelzése arról, hogy tölt-e. Az állapotait egy későbbi lépésben választod ki."
+        }
+      },
+      "charger_states": {
+        "title": "A töltő állapotai",
+        "description": "Válaszd ki, mit jelentenek a(z) {sensor} állapotai. Most ezt mutatja: {current}\n\nA listában azok az állapotok vannak, amelyeket az érzékelő a sajátjaként megad, amit most mutat, és amiket az elmúlt 14 napban mutatott. Ami hiányzik, azt be is írhatod. {history_note}\n\nA csatlakoztatott állapotok közé vedd fel azt is, amit a töltő szünet alatt mutat; különben a szünet az autó kihúzásának számít.",
+        "data": {
+          "connected_states": "Csatlakoztatott autót jelző állapotok",
+          "charging_states": "Folyamatban lévő töltést jelző állapotok"
+        },
+        "data_description": {
+          "connected_states": "Minden állapot, amelyben autó van a töltőn, akár tölt, akár nem.",
+          "charging_states": "Azok az állapotok, amelyekben az autó áramot vesz fel."
+        }
+      },
+      "car_states": {
+        "title": "Az autó állapotai",
+        "description": "Válaszd ki, a(z) {sensor} mely állapotai jelentik azt, hogy az autó tölt. Most ezt mutatja: {current}\n\nAmi hiányzik, azt be is írhatod. {history_note}",
+        "data": {
+          "car_charging_states": "Az autó töltését jelző állapotok"
+        },
+        "data_description": {
+          "car_charging_states": "Azok az állapotok, amelyekben maga az autó jelzi, hogy tölt."
         }
       }
     },
@@ -98,25 +114,41 @@
           "voltage_sensors": "Fázisfeszültség-érzékelők",
           "power_sensor": "Töltő teljesítményérzékelője",
           "status_sensor": "Töltő állapotérzékelője",
-          "connected_states": "Csatlakoztatott autót jelző állapotok",
-          "charging_states": "Folyamatban lévő töltést jelző állapotok",
           "pause_switch": "Töltő szüneteltető kapcsolója",
           "soc_sensor": "Töltöttségiszint-érzékelő",
           "soc_estimate_sensor": "Becsült töltöttségiszint-érzékelő",
-          "car_state_sensor": "Az autó töltési állapotának érzékelője",
-          "car_charging_states": "Az autó töltését jelző állapotok"
+          "car_state_sensor": "Az autó töltési állapotának érzékelője"
         },
         "data_description": {
           "voltage_sensors": "Ugyanabban a sorrendben, mint az áramérzékelők. Nélkülük 230 V-tal számol.",
           "power_sensor": "Ennek alapján választja szét a ház fogyasztását és a töltő részét. Ha sem teljesítmény-, sem állapotérzékelő nincs megadva, az integráció csak a már bekövetkezett túlterhelésre reagál.",
-          "status_sensor": "Nélküle úgy veszi, hogy mindig csatlakozik autó. Ha sem állapot-, sem teljesítményérzékelő nincs megadva, az integráció csak a már bekövetkezett túlterhelésre reagál.",
-          "connected_states": "Minden állapotot pontosan úgy írj be, ahogy az állapotérzékelő jelzi. Add meg a töltő szüneteltetett állapotát is, különben a szünet az autó kihúzásának számít, és újra meg újra megismétlődik.",
-          "charging_states": "Minden állapotot pontosan úgy írj be, ahogy az állapotérzékelő jelzi.",
+          "status_sensor": "Nélküle úgy veszi, hogy mindig csatlakozik autó. Ha sem állapot-, sem teljesítményérzékelő nincs megadva, az integráció csak a már bekövetkezett túlterhelésre reagál. Az állapotait a következő lépésben választod ki.",
           "pause_switch": "Bekapcsolva a töltés engedélyezett. Nélküle a töltés nem szüneteltethető.",
           "soc_sensor": "Az autó akkumulátorának töltöttsége százalékban.",
           "soc_estimate_sensor": "Második forrás arra az esetre, ha az első ritkán frissül.",
-          "car_state_sensor": "Az autó saját jelzése arról, hogy tölt-e.",
-          "car_charging_states": "Minden állapotot pontosan úgy írj be, ahogy az autó érzékelője jelzi."
+          "car_state_sensor": "Az autó saját jelzése arról, hogy tölt-e. Az állapotait egy későbbi lépésben választod ki."
+        }
+      },
+      "charger_states": {
+        "title": "A töltő állapotai",
+        "description": "Válaszd ki, mit jelentenek a(z) {sensor} állapotai. Most ezt mutatja: {current}\n\nA listában azok az állapotok vannak, amelyeket az érzékelő a sajátjaként megad, amit most mutat, és amiket az elmúlt 14 napban mutatott. Ami hiányzik, azt be is írhatod. {history_note}\n\nA csatlakoztatott állapotok közé vedd fel azt is, amit a töltő szünet alatt mutat; különben a szünet az autó kihúzásának számít.",
+        "data": {
+          "connected_states": "Csatlakoztatott autót jelző állapotok",
+          "charging_states": "Folyamatban lévő töltést jelző állapotok"
+        },
+        "data_description": {
+          "connected_states": "Minden állapot, amelyben autó van a töltőn, akár tölt, akár nem.",
+          "charging_states": "Azok az állapotok, amelyekben az autó áramot vesz fel."
+        }
+      },
+      "car_states": {
+        "title": "Az autó állapotai",
+        "description": "Válaszd ki, a(z) {sensor} mely állapotai jelentik azt, hogy az autó tölt. Most ezt mutatja: {current}\n\nAmi hiányzik, azt be is írhatod. {history_note}",
+        "data": {
+          "car_charging_states": "Az autó töltését jelző állapotok"
+        },
+        "data_description": {
+          "car_charging_states": "Azok az állapotok, amelyekben maga az autó jelzi, hogy tölt."
         }
       }
     },
@@ -174,6 +206,14 @@
       "window_start": {
         "name": "Időablak kezdete"
       }
+    }
+  },
+  "exceptions": {
+    "no_state_now": {
+      "message": "most semmit"
+    },
+    "no_history": {
+      "message": "Ehhez az érzékelőhöz nem volt elérhető előzmény, ezért a lista rövid lehet."
     }
   }
 }

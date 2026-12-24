@@ -3,7 +3,8 @@
   "name": "EV OptiCharge",
   "after_dependencies": [
     "frontend",
-    "http"
+    "http",
+    "recorder"
   ],
   "codeowners": [
     "@adkulik"

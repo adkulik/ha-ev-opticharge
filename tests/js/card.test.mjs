@@ -59,7 +59,7 @@ test("each status has its tone", () => {
     monitoring: "ok",
     paused_target: "ok",
     reducing: "warn",
-    waiting: "warn",
+    waiting: "off",
     paused_overload: "bad",
     no_data: "bad",
     off: "off",
@@ -106,7 +106,7 @@ test("reducing names the phase and the excess", () => {
 
 test("the other statuses have their own sentence", () => {
   const expected = {
-    waiting: "Waiting for the load to settle before raising the limit.",
+    waiting: "No car connected.",
     paused_overload: "Paused: the house alone leaves no room for charging.",
     paused_target: "Paused: 80 % reached.",
     no_data: "No meter data, the charger is at its minimum (6 A).",
@@ -253,7 +253,13 @@ test("the card redraws only when one of its entities changed", () => {
   assert.equal(shouldUpdate(before, { ...before, language: "hu" }, ["switch.x"]), true);
 });
 
-test("nothing is claimed about the car while its connection is not known", () => {
-  const text = sentence(view({ connected: undefined, charging: undefined }), settings(), en);
-  assert.equal(text, "");
+test("only the limit is named while it is not known whether a car charges", () => {
+  const unknown = { connected: null, charging: null };
+  assert.equal(sentence(view(unknown), settings(), en), "The charger's limit is 9 A.");
+  assert.equal(sentence(view({ ...unknown, limit: null }), settings(), en), "");
+});
+
+test("a status that is not a status has the neutral tone", () => {
+  assert.equal(statusTone("constructor"), "off");
+  assert.equal(statusTone(undefined), "off");
 });

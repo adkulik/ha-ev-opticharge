@@ -123,3 +123,40 @@ async def test_without_a_charge_level_there_is_no_target(hass, home):
 
 def test_the_picture_is_not_recorded():
     assert Status._unrecorded_attributes == frozenset(NAMES)
+
+
+async def test_nothing_is_claimed_about_the_car_without_a_status_sensor(hass, home):
+    await home.setup(WITH_PAUSE)
+    await home.advance(10)
+    shown = attributes(hass)
+    assert shown["connected"] is None
+    assert shown["charging"] is None
+
+
+async def test_a_failing_picture_does_not_hold_up_the_charger(hass, home, caplog):
+    from unittest.mock import patch
+
+    from custom_components.ev_opticharge.controller import Controller
+
+    entry = await home.setup(WITH_STATUS)
+    before = dict(attributes(hass))
+    home.currents(20, 3)
+    with patch.object(Controller, "_view", side_effect=ValueError("broken")):
+        await home.advance(30)
+    assert home.limits == [12]
+    assert attributes(hass)["phases"] == before["phases"]
+    assert entry.runtime_data.decision.status == "reducing"
+    errors = [r for r in caplog.records if "load picture" in r.message]
+    assert len(errors) == 1
+
+
+async def test_a_negative_power_reading_gives_no_negative_share(hass, home):
+    home.currents(5, 5)
+    home.set(POWER, -500, "W")
+    await home.setup(WITH_STATUS, WITH_POWER)
+    await home.advance(10)
+    assert attributes(hass)["phases"][0] == {
+        "current": 5.0,
+        "house": 5.0,
+        "charger": 0.0,
+    }

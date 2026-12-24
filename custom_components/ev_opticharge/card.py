@@ -2,8 +2,6 @@
 
 from pathlib import Path
 
-from homeassistant.components.frontend import add_extra_js_url
-from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant
 from homeassistant.loader import async_get_integration
 
@@ -19,6 +17,10 @@ async def async_register_card(hass: HomeAssistant) -> None:
     if hass.data.get(DATA_REGISTERED):
         return
     hass.data[DATA_REGISTERED] = True
+    # Imported here, so that a missing frontend is the caller's to handle.
+    from homeassistant.components.frontend import add_extra_js_url
+    from homeassistant.components.http import StaticPathConfig
+
     integration = await async_get_integration(hass, DOMAIN)
     path = Path(__file__).parent / "frontend" / CARD_FILE
     await hass.http.async_register_static_paths(

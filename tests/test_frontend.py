@@ -43,7 +43,7 @@ async def test_the_card_is_loaded_by_the_frontend_with_its_version(hass, home):
 
 
 async def test_a_second_entry_does_not_register_again(hass, home):
-    target = "custom_components.ev_opticharge.card.add_extra_js_url"
+    target = "homeassistant.components.frontend.add_extra_js_url"
     with patch(target) as add:
         await home.setup()
         await home.setup({const.CONF_LIMIT_ENTITY: "number.other_charger_limit"})
@@ -51,10 +51,28 @@ async def test_a_second_entry_does_not_register_again(hass, home):
 
 
 async def test_setup_goes_on_when_the_card_cannot_be_registered(hass, home, caplog):
-    target = "custom_components.ev_opticharge.card.add_extra_js_url"
+    target = "homeassistant.components.frontend.add_extra_js_url"
     with patch(target, side_effect=RuntimeError("no frontend")):
         entry = await home.setup()
     assert entry.state is ConfigEntryState.LOADED
+    warnings = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING and "card" in record.message
+    ]
+    assert len(warnings) == 1
+
+
+async def test_charging_control_starts_without_the_frontend(hass, freezer, caplog):
+    freezer.move_to("2026-01-15 12:00:00+00:00")
+    home = Home(hass, freezer)
+    await home.mock_services()
+    entry = await home.setup()
+    assert entry.state is ConfigEntryState.LOADED
+    assert "frontend" not in hass.config.components
+    home.currents(20, 3)
+    await home.advance(30)
+    assert home.limits == [12]
     warnings = [
         record
         for record in caplog.records

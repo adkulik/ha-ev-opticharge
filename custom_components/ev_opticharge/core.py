@@ -149,7 +149,8 @@ def phase_split(
         if current is None:
             split.append((None, None, None))
             continue
-        charger = min(_charger_share(settings, r, phase), max(current, 0))
+        share = max(_charger_share(settings, r, phase), 0)
+        charger = min(share, max(current, 0))
         split.append((current, current - charger, charger))
     return tuple(split)
 

@@ -247,8 +247,17 @@ Things to know:
   at a target without them.
 - After updating the integration, reload the browser tab or restart the
   mobile app so that the new card is loaded.
-- If Home Assistant runs without its frontend, the card is skipped and a
-  warning is logged; charging control is not affected.
+- If the card cannot be set up (for example because Home Assistant runs
+  without its frontend), a warning is logged and charging control goes on
+  without it.
+- Because of these attributes the **Status** sensor now reports a change about
+  every 10 seconds, not only when the status itself changes. An automation
+  that triggers on this sensor should name the states it waits for (`to:` or
+  `from:`), or use the events described below; a bare state trigger would fire
+  on every update.
+- Without a charger status sensor the integration only assumes that a car is
+  charging. The card then names the charger's limit and makes no claim about
+  the car.
 
 ## Events
 

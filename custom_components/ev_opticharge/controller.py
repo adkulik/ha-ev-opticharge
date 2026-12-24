@@ -28,6 +28,7 @@ from .const import (
     CONF_PAUSE_SWITCH,
     CONF_SOC_ESTIMATE_SENSOR,
     CONF_SOC_SENSOR,
+    CONF_STATUS_SENSOR,
     DEFAULT_TARGET_SOC,
     DEFAULT_WINDOW_END,
     DEFAULT_WINDOW_START,
@@ -87,6 +88,7 @@ class Controller:
         self.decision = Decision()
         # The load picture of the last decision, shown by the status sensor.
         self._version: str | None = None
+        self._view_failed = False
         self.view: dict[str, Any] = self._view(None)
         self.enabled = True
         self.to_target = True
@@ -137,6 +139,7 @@ class Controller:
             self._options.get(CONF_SOC_SENSOR)
             or self._options.get(CONF_SOC_ESTIMATE_SENSOR)
         )
+        has_status = CONF_STATUS_SENSOR in self._options
         view: dict[str, Any] = {
             "phases": [],
             "phase_limit": settings.phase_limit,
@@ -168,8 +171,9 @@ class Controller:
             ],
             "limit": _amps(readings.limit),
             "soc": max(levels) if levels else None,
-            "connected": readings.connected,
-            "charging": readings.charging,
+            # Without a status sensor both are assumptions, not readings.
+            "connected": readings.connected if has_status else None,
+            "charging": readings.charging if has_status else None,
         }
         return view
 
@@ -194,9 +198,15 @@ class Controller:
             target_soc=self.target_soc,
         )
         self.decision, self._memory = step(self._settings, readings, self._memory)
-        self.view = self._view(readings)
         self._apply(self.decision)
         self._save_changes()
+        # Last and guarded: showing must never hold up what was decided.
+        try:
+            self.view = self._view(readings)
+        except Exception:
+            if not self._view_failed:
+                self._view_failed = True
+                _LOGGER.exception("The load picture could not be built")
         async_dispatcher_send(self._hass, self.signal)
 
     @callback

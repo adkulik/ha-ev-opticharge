@@ -9,20 +9,20 @@ export const STRINGS = {
     status_off: "Off",
     status_monitoring: "Following the load",
     status_reducing: "Turning down",
-    status_waiting: "Waiting",
+    status_waiting: "Waiting for a car",
     status_paused_overload: "Paused: overload",
     status_paused_target: "Target reached",
     status_no_data: "No meter data",
     status_other: "Unknown state",
     charging: "Charging",
     charging_at: "Charging at {limit} A",
+    limit_only: "The charger's limit is {limit} A.",
     to_target: ", from {soc} % to {target} %.",
     at_level: ", now at {soc} %.",
     idle: "Car connected, not charging.",
     no_car: "No car connected.",
     reducing_phase: "{phase} is {excess} A over the limit, the charger is turned down.",
     reducing: "The charger is turned down.",
-    waiting: "Waiting for the load to settle before raising the limit.",
     paused_overload: "Paused: the house alone leaves no room for charging.",
     paused_target: "Paused: {target} % reached.",
     paused_target_plain: "Paused: target reached.",
@@ -55,20 +55,20 @@ export const STRINGS = {
     status_off: "Kikapcsolva",
     status_monitoring: "Követi a terhelést",
     status_reducing: "Visszavesz",
-    status_waiting: "Várakozik",
+    status_waiting: "Autóra vár",
     status_paused_overload: "Szünetel: túlterhelés",
     status_paused_target: "Cél elérve",
     status_no_data: "Nincs mérőadat",
     status_other: "Ismeretlen állapot",
     charging: "Tölt",
     charging_at: "{limit} A-rel tölt",
+    limit_only: "A töltő korlátja {limit} A.",
     to_target: ", {soc} %-ról {target} %-ig.",
     at_level: ", most {soc} %.",
     idle: "Az autó csatlakoztatva, nem tölt.",
     no_car: "Nincs autó csatlakoztatva.",
     reducing_phase: "Az {phase} fázis {excess} A-rel a korlát fölött van, a töltő visszavesz.",
     reducing: "A töltő visszavesz.",
-    waiting: "Megvárja, hogy a terhelés megnyugodjon, utána emel a korláton.",
     paused_overload: "Szünetel: a ház fogyasztása mellett nem marad hely a töltésnek.",
     paused_target: "Szünetel: elérte a {target} %-ot.",
     paused_target_plain: "Szünetel: elérte a célt.",
@@ -145,14 +145,14 @@ const TONES = {
   monitoring: "ok",
   paused_target: "ok",
   reducing: "warn",
-  waiting: "warn",
+  waiting: "off",
   paused_overload: "bad",
   no_data: "bad",
   off: "off",
 };
 
 export function statusTone(status) {
-  return TONES[status] ?? "off";
+  return Object.hasOwn(TONES, String(status)) ? TONES[status] : "off";
 }
 
 // One sentence on what is happening and why. Parts whose values are missing
@@ -198,11 +198,14 @@ export function sentence(view, settings, t) {
     });
   }
   if (status === "waiting") {
-    return t.waiting;
+    return t.no_car;
   }
   if (view?.charging !== true) {
-    // Nothing is claimed while the integration has not said.
-    return view?.connected === true ? t.idle : "";
+    if (view?.connected === true) {
+      return t.idle;
+    }
+    // Whether a car charges is not known: say only what is.
+    return isNumber(view?.limit) ? fill(t.limit_only, { limit: show(view.limit) }) : "";
   }
   const start = isNumber(view.limit)
     ? fill(t.charging_at, { limit: show(view.limit) })
@@ -512,6 +515,18 @@ class EvOptiChargeCard extends HTMLElement {
       this._dragging = true;
       this._el.targetValue.textContent = `${this._el.target.value} %`;
     });
+    // No change event follows a drag that ends where it began.
+    for (const type of ["pointerup", "pointercancel", "blur", "keyup"]) {
+      this._el.target.addEventListener(type, () => {
+        // After a change event, if one comes, has taken the new value.
+        setTimeout(() => {
+          if (this._dragging) {
+            this._dragging = false;
+            this._draw();
+          }
+        }, 100);
+      });
+    }
     this._el.target.addEventListener("change", () => {
       this._dragging = false;
       this._send("charge_target", "number", "set_value", Number(this._el.target.value), {

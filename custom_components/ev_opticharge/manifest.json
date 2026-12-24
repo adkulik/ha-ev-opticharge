@@ -1,14 +1,14 @@
 {
   "domain": "ev_opticharge",
   "name": "EV OptiCharge",
+  "after_dependencies": [
+    "frontend",
+    "http"
+  ],
   "codeowners": [
     "@adkulik"
   ],
   "config_flow": true,
-  "dependencies": [
-    "frontend",
-    "http"
-  ],
   "documentation": "https://github.com/adkulik/ha-ev-opticharge",
   "integration_type": "service",
   "iot_class": "calculated",

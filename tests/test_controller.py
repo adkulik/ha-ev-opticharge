@@ -25,9 +25,11 @@ from tests.home import (
 
 
 @pytest.fixture
-def home(hass, freezer):
+async def home(hass, freezer):
     freezer.move_to("2026-01-15 12:00:00+00:00")
-    return Home(hass, freezer)
+    home = Home(hass, freezer)
+    await home.mock_services()
+    return home
 
 
 def status(entry):

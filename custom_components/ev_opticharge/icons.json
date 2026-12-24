@@ -1,0 +1,44 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "overload": {
+        "default": "mdi:transmission-tower",
+        "state": {
+          "on": "mdi:transmission-tower-off"
+        }
+      }
+    },
+    "number": {
+      "charge_target": {
+        "default": "mdi:battery-charging-80"
+      }
+    },
+    "sensor": {
+      "status": {
+        "default": "mdi:ev-station"
+      },
+      "target_current": {
+        "default": "mdi:current-ac"
+      }
+    },
+    "switch": {
+      "charge_to_target": {
+        "default": "mdi:battery-check"
+      },
+      "dynamic_limit": {
+        "default": "mdi:speedometer"
+      },
+      "use_window": {
+        "default": "mdi:clock-check-outline"
+      }
+    },
+    "time": {
+      "window_end": {
+        "default": "mdi:clock-end"
+      },
+      "window_start": {
+        "default": "mdi:clock-start"
+      }
+    }
+  }
+}

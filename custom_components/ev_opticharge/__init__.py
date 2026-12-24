@@ -1,10 +1,18 @@
 """EV OptiCharge: keep EV charging under the connection's current limit."""
 
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant
 
 from .controller import Controller, EvOptiChargeConfigEntry
 from .storage import entry_store
+
+PLATFORMS = [
+    Platform.BINARY_SENSOR,
+    Platform.NUMBER,
+    Platform.SENSOR,
+    Platform.SWITCH,
+    Platform.TIME,
+]
 
 
 async def async_setup_entry(
@@ -13,6 +21,7 @@ async def async_setup_entry(
     """Set up an entry."""
     controller = entry.runtime_data = Controller(hass, entry)
     await controller.async_start()
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     async def async_stop(_event: Event) -> None:
         """Stop with Home Assistant, which does not unload its entries."""
@@ -29,8 +38,10 @@ async def async_unload_entry(
     hass: HomeAssistant, entry: EvOptiChargeConfigEntry
 ) -> bool:
     """Unload an entry."""
-    await entry.runtime_data.async_stop()
-    return True
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        await entry.runtime_data.async_stop()
+    return unloaded
 
 
 async def async_remove_entry(

@@ -18,6 +18,7 @@ from homeassistant.const import (
     SERVICE_TURN_ON,
 )
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 
@@ -27,6 +28,7 @@ from .const import (
     DEFAULT_TARGET_SOC,
     DEFAULT_WINDOW_END,
     DEFAULT_WINDOW_START,
+    DOMAIN,
     EVENT,
 )
 from .core import Decision, Memory, step, window_step
@@ -37,7 +39,7 @@ _LOGGER = logging.getLogger(__name__)
 
 TICK = timedelta(seconds=10)
 # Shorter than a tick, as each change postpones a write that is still waiting.
-SAVE_DELAY = 5
+SAVE_DELAY = 1
 # How old the stored time of the last window check may get.
 WINDOW_SAVE_INTERVAL = 60 * 60
 # A boundary of the time window that was missed for longer is not made up for.
@@ -53,14 +55,18 @@ class Controller:
         """Prepare a controller for an entry."""
         self._hass = hass
         self._entry = entry
-        self._settings = settings_from(entry.options)
-        self._reader = SourceReader(hass, entry.options)
+        # Kept, as the entry's options change before it is reloaded.
+        self._options = entry.options
+        self._settings = settings_from(self._options)
+        self._reader = SourceReader(hass, self._options)
         self._store = entry_store(hass, entry.entry_id)
         self._memory = Memory()
         self._saved: dict[str, Any] | None = None
         self._cancel_tick: CALLBACK_TYPE | None = None
         self._logged_failures: set[tuple[str, type[Exception]]] = set()
 
+        # Sent after each decision.
+        self.signal = f"{DOMAIN}_{entry.entry_id}"
         self.decision = Decision()
         self.enabled = True
         self.to_target = True
@@ -117,6 +123,7 @@ class Controller:
         self.decision, self._memory = step(self._settings, readings, self._memory)
         self._apply(self.decision)
         self._save_changes()
+        async_dispatcher_send(self._hass, self.signal)
 
     @callback
     def _check_window(self) -> None:
@@ -189,7 +196,7 @@ class Controller:
         Each call has its own task, so that a slow or failing one holds up
         neither the next decision nor a pause.
         """
-        data = {ATTR_ENTITY_ID: self._entry.options[key], **data}
+        data = {ATTR_ENTITY_ID: self._options[key], **data}
         self._entry.async_create_task(
             self._hass, self._async_call(domain, service, data)
         )

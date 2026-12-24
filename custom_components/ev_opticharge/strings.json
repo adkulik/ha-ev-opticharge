@@ -127,5 +127,53 @@
       "states_required": "Enter at least one state for the selected sensor.",
       "already_configured": "This charger current limit is already set up."
     }
+  },
+  "entity": {
+    "binary_sensor": {
+      "overload": {
+        "name": "Overload"
+      }
+    },
+    "number": {
+      "charge_target": {
+        "name": "Charge target"
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "off": "Off",
+          "monitoring": "Monitoring",
+          "reducing": "Reducing",
+          "waiting": "Waiting for a car",
+          "paused_overload": "Paused: overload",
+          "paused_target": "Paused: target reached",
+          "no_data": "No data"
+        }
+      },
+      "target_current": {
+        "name": "Target current"
+      }
+    },
+    "switch": {
+      "charge_to_target": {
+        "name": "Charge to target"
+      },
+      "dynamic_limit": {
+        "name": "Dynamic limit"
+      },
+      "use_window": {
+        "name": "Use time window"
+      }
+    },
+    "time": {
+      "window_end": {
+        "name": "Window end"
+      },
+      "window_start": {
+        "name": "Window start"
+      }
+    }
   }
 }

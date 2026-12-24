@@ -1,5 +1,6 @@
 """A simulated home for tests that go through Home Assistant."""
 
+from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_capture_events,
@@ -42,14 +43,23 @@ class Home:
     def __init__(self, hass, freezer):
         self.hass = hass
         self.freezer = freezer
-        self.limit_calls = async_mock_service(hass, "number", "set_value")
-        self.pause_calls = async_mock_service(hass, "switch", "turn_off")
-        self.resume_calls = async_mock_service(hass, "switch", "turn_on")
+        self.limit_calls = []
+        self.pause_calls = []
+        self.resume_calls = []
         self._events = async_capture_events(hass, "ev_opticharge_event")
         self.currents(3, 3)
         self.set(LIMIT, 16)
         self.set(STATUS, "charging")
         self.set(PAUSE, "on")
+
+    async def mock_services(self):
+        """Record the calls that would reach the charger."""
+        # Loaded first, as they would replace the mocks when an entry needs them.
+        for domain in ("number", "switch"):
+            assert await async_setup_component(self.hass, domain, {})
+        self.limit_calls = async_mock_service(self.hass, "number", "set_value")
+        self.pause_calls = async_mock_service(self.hass, "switch", "turn_off")
+        self.resume_calls = async_mock_service(self.hass, "switch", "turn_on")
 
     def set(self, entity_id, value, unit=None):
         """Report a state."""

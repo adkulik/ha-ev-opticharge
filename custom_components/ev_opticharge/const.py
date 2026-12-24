@@ -1,0 +1,27 @@
+"""Constants of EV OptiCharge."""
+
+DOMAIN = "ev_opticharge"
+TITLE = "EV OptiCharge"
+
+CONF_CURRENT_SENSORS = "current_sensors"
+CONF_VOLTAGE_SENSORS = "voltage_sensors"
+CONF_LIMIT_ENTITY = "limit_entity"
+CONF_PHASE_LIMIT = "phase_limit"
+CONF_CHARGER_MIN = "charger_min"
+CONF_CHARGER_MAX = "charger_max"
+CONF_POWER_SENSOR = "power_sensor"
+CONF_STATUS_SENSOR = "status_sensor"
+CONF_CONNECTED_STATES = "connected_states"
+CONF_CHARGING_STATES = "charging_states"
+CONF_PAUSE_SWITCH = "pause_switch"
+CONF_SOC_SENSOR = "soc_sensor"
+CONF_SOC_ESTIMATE_SENSOR = "soc_estimate_sensor"
+CONF_CAR_STATE_SENSOR = "car_state_sensor"
+CONF_CAR_CHARGING_STATES = "car_charging_states"
+
+MAX_PHASES = 3
+
+DEFAULT_PHASE_LIMIT = 16
+# Used when the limit entity does not tell a usable range.
+DEFAULT_CHARGER_MIN = 6
+DEFAULT_CHARGER_MAX = 16

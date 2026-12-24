@@ -1,0 +1,12 @@
+{
+  "domain": "ev_opticharge",
+  "name": "EV OptiCharge",
+  "codeowners": ["@adkulik"],
+  "config_flow": true,
+  "documentation": "https://github.com/adkulik/ha-ev-opticharge",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/adkulik/ha-ev-opticharge/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

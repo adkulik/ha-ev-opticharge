@@ -1,0 +1,289 @@
+"""Setup and options flow of EV OptiCharge."""
+
+from collections.abc import Mapping
+from math import ceil, floor
+from typing import Any
+
+import voluptuous as vol
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.selector import (
+    EntitySelector,
+    EntitySelectorConfig,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
+)
+
+from .const import (
+    CONF_CAR_CHARGING_STATES,
+    CONF_CAR_STATE_SENSOR,
+    CONF_CHARGER_MAX,
+    CONF_CHARGER_MIN,
+    CONF_CHARGING_STATES,
+    CONF_CONNECTED_STATES,
+    CONF_CURRENT_SENSORS,
+    CONF_LIMIT_ENTITY,
+    CONF_PAUSE_SWITCH,
+    CONF_PHASE_LIMIT,
+    CONF_POWER_SENSOR,
+    CONF_SOC_ESTIMATE_SENSOR,
+    CONF_SOC_SENSOR,
+    CONF_STATUS_SENSOR,
+    CONF_VOLTAGE_SENSORS,
+    DEFAULT_CHARGER_MAX,
+    DEFAULT_CHARGER_MIN,
+    DEFAULT_PHASE_LIMIT,
+    DOMAIN,
+    MAX_PHASES,
+    TITLE,
+)
+
+
+def _entity(domain: str | list[str], multiple: bool = False) -> EntitySelector:
+    """Return a selector for entities of a domain."""
+    return EntitySelector(EntitySelectorConfig(domain=domain, multiple=multiple))
+
+
+def _amps(maximum: int) -> NumberSelector:
+    """Return a selector for a current in whole amps."""
+    return NumberSelector(
+        NumberSelectorConfig(
+            min=1,
+            max=maximum,
+            step=1,
+            unit_of_measurement="A",
+            mode=NumberSelectorMode.BOX,
+        )
+    )
+
+
+STATES = TextSelector(TextSelectorConfig(multiple=True))
+MAX_CHARGER_AMPS = 80
+CHARGER_AMPS = _amps(MAX_CHARGER_AMPS)
+
+REQUIRED_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_CURRENT_SENSORS): _entity("sensor", multiple=True),
+        vol.Required(CONF_LIMIT_ENTITY): _entity("number"),
+        vol.Required(CONF_PHASE_LIMIT, default=DEFAULT_PHASE_LIMIT): _amps(200),
+    }
+)
+CHARGER_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_CHARGER_MIN): CHARGER_AMPS,
+        vol.Required(CONF_CHARGER_MAX): CHARGER_AMPS,
+    }
+)
+OPTIONAL_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_VOLTAGE_SENSORS): _entity("sensor", multiple=True),
+        vol.Optional(CONF_POWER_SENSOR): _entity("sensor"),
+        vol.Optional(CONF_STATUS_SENSOR): _entity(["sensor", "binary_sensor"]),
+        vol.Optional(CONF_CONNECTED_STATES): STATES,
+        vol.Optional(CONF_CHARGING_STATES): STATES,
+        vol.Optional(CONF_PAUSE_SWITCH): _entity("switch"),
+        vol.Optional(CONF_SOC_SENSOR): _entity("sensor"),
+        vol.Optional(CONF_SOC_ESTIMATE_SENSOR): _entity("sensor"),
+        vol.Optional(CONF_CAR_STATE_SENSOR): _entity(["sensor", "binary_sensor"]),
+        vol.Optional(CONF_CAR_CHARGING_STATES): STATES,
+    }
+)
+# A sensor with a text state is of no use without the states that matter.
+STATES_OF_SENSOR = {
+    CONF_CONNECTED_STATES: CONF_STATUS_SENSOR,
+    CONF_CHARGING_STATES: CONF_STATUS_SENSOR,
+    CONF_CAR_CHARGING_STATES: CONF_CAR_STATE_SENSOR,
+}
+
+
+def _range_of(hass: HomeAssistant, entity_id: str) -> dict[str, int]:
+    """Return the charger range to suggest for a limit entity."""
+    state = hass.states.get(entity_id)
+    attributes = {} if state is None else state.attributes
+    minimum = ceil(attributes.get("min", DEFAULT_CHARGER_MIN))
+    maximum = floor(attributes.get("max", DEFAULT_CHARGER_MAX))
+    # Some number entities allow values that are no charging current, such as 0.
+    if not 1 <= minimum <= MAX_CHARGER_AMPS:
+        minimum = DEFAULT_CHARGER_MIN
+    if not 1 <= maximum <= MAX_CHARGER_AMPS:
+        maximum = DEFAULT_CHARGER_MAX
+    return {CONF_CHARGER_MIN: minimum, CONF_CHARGER_MAX: maximum}
+
+
+def _required_errors(user_input: Mapping[str, Any]) -> dict[str, str]:
+    """Check the step with the required entities."""
+    count = len(user_input[CONF_CURRENT_SENSORS])
+    if count == 0:
+        return {CONF_CURRENT_SENSORS: "no_current_sensor"}
+    if count > MAX_PHASES:
+        return {CONF_CURRENT_SENSORS: "too_many_sensors"}
+    return {}
+
+
+def _optional_values(user_input: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the optional fields that hold a value."""
+    values = dict(user_input)
+    for key in STATES_OF_SENSOR:
+        values[key] = [s.strip() for s in values.get(key, []) if s.strip()]
+    return {key: value for key, value in values.items() if value}
+
+
+def _optional_errors(values: Mapping[str, Any]) -> dict[str, str]:
+    """Check the step with the optional fields."""
+    errors = {
+        states: "states_required"
+        for states, sensor in STATES_OF_SENSOR.items()
+        if sensor in values and states not in values
+    }
+    if len(values.get(CONF_VOLTAGE_SENSORS, [])) > MAX_PHASES:
+        errors[CONF_VOLTAGE_SENSORS] = "too_many_sensors"
+    return errors
+
+
+class _SettingsSteps:
+    """The steps that setup and options share; each builds on the one before."""
+
+    # Saved options, suggested again when they are changed.
+    _saved: Mapping[str, Any] = {}
+    _options: dict[str, Any]
+
+    def _form(
+        self,
+        step_id: str,
+        schema: vol.Schema,
+        suggested: Mapping[str, Any],
+        errors: dict[str, str],
+    ) -> ConfigFlowResult:
+        """Show a step."""
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=self.add_suggested_values_to_schema(schema, suggested),
+            errors=errors,
+        )
+
+    async def _async_check_limit_entity(self, entity_id: str) -> dict[str, str]:
+        """Check that no other entry uses the limit entity."""
+        raise NotImplementedError
+
+    async def _async_required_step(
+        self, step_id: str, user_input: dict[str, Any] | None
+    ) -> ConfigFlowResult:
+        """Ask for the required entities and the phase limit."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = _required_errors(user_input)
+            if not errors:
+                errors = await self._async_check_limit_entity(
+                    user_input[CONF_LIMIT_ENTITY]
+                )
+            if not errors:
+                self._options = {
+                    **user_input,
+                    CONF_PHASE_LIMIT: int(user_input[CONF_PHASE_LIMIT]),
+                }
+                return await self.async_step_charger()
+        return self._form(step_id, REQUIRED_SCHEMA, user_input or self._saved, errors)
+
+    async def async_step_charger(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the charger's current range."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            values = {key: int(value) for key, value in user_input.items()}
+            if values[CONF_CHARGER_MIN] <= values[CONF_CHARGER_MAX]:
+                self._options.update(values)
+                return await self.async_step_optional()
+            errors["base"] = "min_above_max"
+
+        entity_id = self._options[CONF_LIMIT_ENTITY]
+        if user_input is not None:
+            suggested = user_input
+        elif entity_id == self._saved.get(CONF_LIMIT_ENTITY):
+            suggested = self._saved
+        else:
+            suggested = _range_of(self.hass, entity_id)
+        return self._form("charger", CHARGER_SCHEMA, suggested, errors)
+
+    async def async_step_optional(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the optional entities."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            values = _optional_values(user_input)
+            errors = _optional_errors(values)
+            if not errors:
+                return self._async_save({**self._options, **values})
+        suggested = self._saved if user_input is None else user_input
+        return self._form("optional", OPTIONAL_SCHEMA, suggested, errors)
+
+    def _async_save(self, options: dict[str, Any]) -> ConfigFlowResult:
+        """Store the settings and end the flow."""
+        raise NotImplementedError
+
+
+class EvOptiChargeConfigFlow(_SettingsSteps, ConfigFlow, domain=DOMAIN):
+    """Set up an entry, one per charger limit entity."""
+
+    VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        """Return the options flow."""
+        return EvOptiChargeOptionsFlow()
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Start the setup."""
+        return await self._async_required_step("user", user_input)
+
+    async def _async_check_limit_entity(self, entity_id: str) -> dict[str, str]:
+        """Abort if the limit entity is set up already."""
+        await self.async_set_unique_id(entity_id)
+        self._abort_if_unique_id_configured()
+        return {}
+
+    def _async_save(self, options: dict[str, Any]) -> ConfigFlowResult:
+        """Create the entry; all settings are options."""
+        return self.async_create_entry(title=TITLE, data={}, options=options)
+
+
+class EvOptiChargeOptionsFlow(_SettingsSteps, OptionsFlow):
+    """Change the settings of an entry."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Start changing the settings."""
+        self._saved = self.config_entry.options
+        return await self._async_required_step("init", user_input)
+
+    async def _async_check_limit_entity(self, entity_id: str) -> dict[str, str]:
+        """Refuse the limit entity of another entry."""
+        other = self.hass.config_entries.async_entry_for_domain_unique_id(
+            DOMAIN, entity_id
+        )
+        if other is not None and other.entry_id != self.config_entry.entry_id:
+            return {CONF_LIMIT_ENTITY: "already_configured"}
+        return {}
+
+    def _async_save(self, options: dict[str, Any]) -> ConfigFlowResult:
+        """Save the options and keep the unique ID on the limit entity."""
+        # In one update, so that the entry reloads only once.
+        self.hass.config_entries.async_update_entry(
+            self.config_entry,
+            unique_id=options[CONF_LIMIT_ENTITY],
+            options=options,
+        )
+        return self.async_create_entry(data=options)

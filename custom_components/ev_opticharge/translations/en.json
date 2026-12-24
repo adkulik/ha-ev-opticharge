@@ -1,0 +1,131 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Charger and meter",
+        "data": {
+          "current_sensors": "Phase current sensors",
+          "limit_entity": "Charger current limit",
+          "phase_limit": "Phase limit"
+        },
+        "data_description": {
+          "current_sensors": "One sensor per phase of the house connection, one to three.",
+          "limit_entity": "The number entity that sets the charger's maximum current.",
+          "phase_limit": "The highest current allowed on any phase."
+        }
+      },
+      "charger": {
+        "title": "Charger current range",
+        "data": {
+          "charger_min": "Minimum current",
+          "charger_max": "Maximum current"
+        },
+        "data_description": {
+          "charger_min": "The lowest current the charger accepts.",
+          "charger_max": "The highest current the charger may use."
+        }
+      },
+      "optional": {
+        "title": "Optional entities",
+        "description": "Leave empty what you do not have.",
+        "data": {
+          "voltage_sensors": "Phase voltage sensors",
+          "power_sensor": "Charger power sensor",
+          "status_sensor": "Charger status sensor",
+          "connected_states": "States meaning a car is connected",
+          "charging_states": "States meaning the charger is charging",
+          "pause_switch": "Charger pause switch",
+          "soc_sensor": "State of charge sensor",
+          "soc_estimate_sensor": "Estimated state of charge sensor",
+          "car_state_sensor": "Car charging state sensor",
+          "car_charging_states": "States meaning the car is charging"
+        },
+        "data_description": {
+          "voltage_sensors": "In the same order as the current sensors. Without them 230 V is assumed.",
+          "power_sensor": "Used to tell the house load apart from the charger's share.",
+          "status_sensor": "Without it a car is assumed to be connected.",
+          "connected_states": "Enter each state exactly as the status sensor reports it.",
+          "charging_states": "Enter each state exactly as the status sensor reports it.",
+          "pause_switch": "On means charging is allowed. Without it charging cannot be paused.",
+          "soc_sensor": "The car's battery level in percent.",
+          "soc_estimate_sensor": "A second source for when the first one updates rarely.",
+          "car_state_sensor": "The car's own view of whether it is charging.",
+          "car_charging_states": "Enter each state exactly as the car's sensor reports it."
+        }
+      }
+    },
+    "error": {
+      "no_current_sensor": "Select at least one phase current sensor.",
+      "too_many_sensors": "Select at most three sensors, one per phase.",
+      "min_above_max": "The minimum current cannot be higher than the maximum.",
+      "states_required": "Enter at least one state for the selected sensor."
+    },
+    "abort": {
+      "already_configured": "This charger current limit is already set up.",
+      "already_in_progress": "This charger current limit is being set up already."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Charger and meter",
+        "data": {
+          "current_sensors": "Phase current sensors",
+          "limit_entity": "Charger current limit",
+          "phase_limit": "Phase limit"
+        },
+        "data_description": {
+          "current_sensors": "One sensor per phase of the house connection, one to three.",
+          "limit_entity": "The number entity that sets the charger's maximum current.",
+          "phase_limit": "The highest current allowed on any phase."
+        }
+      },
+      "charger": {
+        "title": "Charger current range",
+        "data": {
+          "charger_min": "Minimum current",
+          "charger_max": "Maximum current"
+        },
+        "data_description": {
+          "charger_min": "The lowest current the charger accepts.",
+          "charger_max": "The highest current the charger may use."
+        }
+      },
+      "optional": {
+        "title": "Optional entities",
+        "description": "Leave empty what you do not have.",
+        "data": {
+          "voltage_sensors": "Phase voltage sensors",
+          "power_sensor": "Charger power sensor",
+          "status_sensor": "Charger status sensor",
+          "connected_states": "States meaning a car is connected",
+          "charging_states": "States meaning the charger is charging",
+          "pause_switch": "Charger pause switch",
+          "soc_sensor": "State of charge sensor",
+          "soc_estimate_sensor": "Estimated state of charge sensor",
+          "car_state_sensor": "Car charging state sensor",
+          "car_charging_states": "States meaning the car is charging"
+        },
+        "data_description": {
+          "voltage_sensors": "In the same order as the current sensors. Without them 230 V is assumed.",
+          "power_sensor": "Used to tell the house load apart from the charger's share.",
+          "status_sensor": "Without it a car is assumed to be connected.",
+          "connected_states": "Enter each state exactly as the status sensor reports it.",
+          "charging_states": "Enter each state exactly as the status sensor reports it.",
+          "pause_switch": "On means charging is allowed. Without it charging cannot be paused.",
+          "soc_sensor": "The car's battery level in percent.",
+          "soc_estimate_sensor": "A second source for when the first one updates rarely.",
+          "car_state_sensor": "The car's own view of whether it is charging.",
+          "car_charging_states": "Enter each state exactly as the car's sensor reports it."
+        }
+      }
+    },
+    "error": {
+      "no_current_sensor": "Select at least one phase current sensor.",
+      "too_many_sensors": "Select at most three sensors, one per phase.",
+      "min_above_max": "The minimum current cannot be higher than the maximum.",
+      "states_required": "Enter at least one state for the selected sensor.",
+      "already_configured": "This charger current limit is already set up."
+    }
+  }
+}

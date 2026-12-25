@@ -2,7 +2,8 @@
 
 A Home Assistant custom integration that lowers an EV charger's current when
 your house connection gets close to its limit, pauses charging when an overload
-does not go away, and stops at a chosen state of charge.
+does not go away, and stops at a chosen state of charge. It can also follow the
+solar power that would otherwise be exported.
 
 It needs no charger or meter specific code: you pick entities that your charger,
 meter and car integrations already provide.
@@ -13,8 +14,9 @@ meter and car integrations already provide.
 > Your installation must be safe without it: breakers, fuses and the charger's
 > own limits have to be set up correctly.
 >
-> It is tested against Home Assistant 2026.10 with automated tests only. **It has
-> not yet been run on a real installation.**
+> It is tested with automated tests against Home Assistant 2026.10. Experience on
+> real installations is still very limited, and **surplus charging and solar
+> headroom have only been tested in simulations.**
 
 Keep in mind:
 
@@ -29,6 +31,11 @@ Keep in mind:
   reacts after an overload has happened. The charger's limit is then subtracted
   from the phase currents even when no car is drawing, so the house load looks
   too low and the limit drifts up.
+- With solar headroom (see below) a cloud can put the grid current above the
+  phase limit until the overload rule acts and the charger follows.
+- The phase limit protects the house connection, not the charger's own cable and
+  breaker. The charger's maximum current must never be above what those are rated
+  for.
 - A meter reading counts as missing only if its entity does not exist, is
   unavailable or unknown, or if its value is not a finite number or has a unit
   that cannot be converted. A sensor that keeps showing an old value is believed.
@@ -61,7 +68,40 @@ its own minimum and maximum.
 30 seconds, and a phase has been above the limit for at least 15 seconds,
 charging is paused. It
 resumes when every phase has had room for the minimum current for 2 minutes and
-the pause has lasted at least 3 minutes.
+the minimum pause is over.
+
+**Minimum pause.** Cars do not like being switched off and on in quick
+succession, so a pause for an overload or a missing surplus lasts at least
+10 minutes; you can set 3 to 60. If the next pause starts within 2 hours of the
+last one's end, its minimum is twice as long, up to 60 minutes. Two hours without
+a pause, or unplugging the car, bring it back to the set length. Pausing itself is
+never delayed.
+
+**Solar surplus.** With "Solar surplus charging" on, the charger follows the power
+that would otherwise be exported: the charger's own power minus what is taken from
+the grid, averaged over 2 minutes. The phase limit applies all the same.
+
+- The limit is what the surplus covers, rounded down to whole amps, and changes at
+  most every 2 minutes.
+- Charging is paused when the surplus has not covered the charger's minimum
+  current for 5 minutes. On three phases 6 A take about 4.1 kW, on one phase about
+  1.4 kW. A car plugged in without enough surplus is paused at the next check.
+- **Grid assistance** is what the grid may add to reach that minimum. Above the
+  minimum it adds nothing. At 0 kW only the sun counts.
+- Charging resumes when there has been enough for 5 minutes, every phase has had
+  room for 2 minutes and the minimum pause is over. Switching surplus charging off
+  resumes at once.
+- It only works while "Dynamic limit" is on. While that is off the charger is held
+  at its minimum and draws from the grid.
+- If the grid's power is missing for 60 seconds the charger goes to its minimum.
+  A pause that is already there stays.
+- A home battery that takes the surplus hides it from the meter, so it goes first.
+
+**Solar headroom.** If the car draws 16 A while the meter shows 14 A, solar power
+covers 2 A and the house connection still has room. The charger may then go above
+the phase limit, up to its maximum current, by at most 2 A per change. This needs
+a charger power sensor that has reported within the last 3 minutes. It has no
+switch: it only matters if the charger's maximum is set above the phase limit.
 
 **Charge target.** With "Charge to target" on, charging is paused when the state
 of charge reaches the target while the car is charging. It resumes when the state
@@ -121,7 +161,7 @@ Then go to **Settings** > **Devices & services** > **Add integration** and choos
 
 ## Configuration
 
-Setup has three to five steps: the last two only appear for the sensors you
+Setup has three to six steps: the last three only appear for the sensors you
 picked. All of it can be changed later with **Configure** on the integration.
 
 ### Charger and meter
@@ -137,7 +177,7 @@ picked. All of it can be changed later with **Configure** on the integration.
 | Field | Description |
 | --- | --- |
 | Minimum current | Lowest current the charger accepts. Suggested from the number entity, otherwise 6 A. |
-| Maximum current | Highest current the charger may use. Suggested from the number entity, otherwise 16 A. |
+| Maximum current | Highest current the charger may use. Suggested from the number entity, otherwise 16 A. If it is above the phase limit it is only used while solar power covers the difference; see Safety. |
 
 ### Optional entities
 
@@ -147,9 +187,22 @@ picked. All of it can be changed later with **Configure** on the integration.
 | Charger power sensor | Used to work out the charger's share of the phase currents. |
 | Charger status sensor | A `sensor` or `binary_sensor`. Its states are chosen in the next step. |
 | Charger pause switch | On means charging is allowed. |
+| Minimum pause | 3 to 60 minutes. Default 10. |
 | State of charge sensor | Battery level in percent. |
 | Estimated state of charge sensor | Second source for when the first updates rarely. |
 | Car charging state sensor | The car's own view of whether it is charging. Its states are chosen in a later step. |
+
+### Solar surplus charging
+
+Shown when a charger power sensor and a pause switch were picked. Leave the
+sensors empty if you do not need it.
+
+| Field | Description |
+| --- | --- |
+| Grid power sensor | Power taken from the grid as the meter sees it. Negative while exporting, if one sensor shows both. |
+| Export power sensor | Only for meters that show the exported power in a sensor of its own. |
+| Positive means export | For a single sensor that is positive while exporting. |
+| Phases the car charges on | 1 to 3. Suggested: the number of current sensors. |
 
 ### The charger's states
 
@@ -206,7 +259,9 @@ itself says it is charging. Filled in the same way.
 | Charge target | number | 10 to 100 %. Default 80 %. |
 | Window start | time | Default 22:00. |
 | Window end | time | Default 06:00. |
-| Target current | sensor | The charger current that fits beside the house load, in amps. |
+| Solar surplus charging | switch | On: follow the solar surplus. Default off. Only with a grid power sensor. |
+| Grid assistance | number | 0 to 11 kW. Default 0. Only with a grid power sensor. |
+| Target current | sensor | The charger current that fits beside the house load and, if switched on, the solar surplus. |
 | Status | sensor | See below. |
 | Overload | binary sensor | A phase is above the limit right now. |
 
@@ -219,10 +274,11 @@ If several apply, the first in this order is shown:
 1. `no_data`, only while "Dynamic limit" is on and a car is connected
 2. `paused_overload`
 3. `paused_target`
-4. `off`
-5. `waiting`
-6. `reducing`
-7. `monitoring`
+4. `paused_surplus`
+5. `off`
+6. `waiting`
+7. `reducing`
+8. `monitoring`
 
 So a pause is shown even while "Dynamic limit" is off, and missing data is then
 only reported by the `no_data` event.
@@ -235,6 +291,7 @@ only reported by the `no_data` event.
 | `waiting` | Waiting for a car | No car is connected; the charger is held at its minimum. |
 | `paused_overload` | Paused: overload | Paused by the integration because of an overload. |
 | `paused_target` | Paused: target reached | Paused by the integration at the charge target. |
+| `paused_surplus` | Paused: waiting for sun | Paused by the integration because there is not enough solar surplus. |
 | `no_data` | No data | Meter data has been missing for 60 seconds or more. |
 
 ## Dashboard card
@@ -250,8 +307,11 @@ The card shows:
 - one rail per phase: the solid part is the house, the hatched part is the
   charger, and the vertical line is the per-phase limit; a phase above the
   limit turns red
-- the three switches, and under **Settings** the charge target and the start
-  and end of the time window
+- while paused for an overload or a missing surplus, the earliest time of a
+  restart
+- the switches, and under **Settings** the charge target, the grid assistance
+  and the start and end of the time window; the ones for solar power only when
+  surplus charging is set up
 
 To add it, edit a dashboard, choose **Add card** and pick **EV OptiCharge**.
 With one EV OptiCharge set up there is nothing to configure. With several,
@@ -293,6 +353,8 @@ with a `type` and the `entry_id`:
 | --- | --- |
 | `overload_paused` | Charging was paused because of an overload. |
 | `overload_resumed` | The overload pause ended with the car still connected. |
+| `surplus_paused` | Charging was paused because of too little solar surplus. |
+| `surplus_resumed` | The surplus pause ended with the car still connected. |
 | `target_reached` | The charge target was reached and charging is paused. |
 | `target_reset` | "Charge to target" was switched back on because the battery is full. |
 | `no_data` | Required readings have been missing for 60 seconds. |
@@ -318,7 +380,8 @@ mode: queued
 ## Limitations
 
 - One charger per meter.
-- No solar surplus charging.
+- No forecasts, no tariffs and no switching between one and three phases.
+- It does not control a home battery.
 
 ## Support the project
 

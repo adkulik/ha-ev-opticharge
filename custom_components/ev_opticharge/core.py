@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, replace
 from datetime import time
-from math import ceil, floor
+from math import ceil, exp, floor
 
 DEFAULT_VOLTAGE = 230.0
 # Below this a voltage reading is not a plausible mains voltage.
@@ -30,7 +30,17 @@ class Settings:
     no_data_delay: float = 60
     min_before_pause: float = 30
     resume_free: float = 120
-    min_pause: float = 180
+    min_pause: float = 600
+    # A pause this soon after the last one ended lasts twice as long as that one.
+    pause_repeat_window: float = 7200
+    max_pause: float = 3600
+    has_surplus: bool = False
+    surplus_phases: int = 3
+    surplus_average: float = 120
+    surplus_delay: float = 300
+    # Above the phase limit: amps per raise, and how old the power reading may be.
+    headroom_step: int = 2
+    headroom_power_age: float = 180
     # Minimum gap between two overload reductions, used by the regulation step.
     reduce_guard: float = 20
 
@@ -54,6 +64,9 @@ class Readings:
     enabled: bool = True  # "Dynamic limit" switch
     to_target: bool = True  # "Charge to target" switch
     target_soc: float = 80
+    grid_w: float | None = None  # net import; negative while exporting
+    surplus: bool = False  # "Solar surplus charging" switch
+    grid_assist_w: float = 0  # what the grid may add to reach the minimum
 
 
 @dataclass(frozen=True)
@@ -85,6 +98,15 @@ class Memory:
     allowed_for: float = 0  # how long the pause switch has read "allowed"
     allowed_at: float | None = None  # last reading, if it was "allowed"
     target_reset: bool = False  # switching "Charge to target" on was requested
+    paused_surplus: bool = False
+    # The last overload or surplus pause; one that turns into the other is one.
+    pause_started_at: float | None = None
+    pause_ended_at: float | None = None
+    pause_length: float | None = None  # its minimum
+    surplus_w: float | None = None  # average of what the car could get
+    surplus_at: float | None = None  # last sample in that average
+    enough_since: float | None = None  # surplus reaches the charger's minimum
+    short_since: float | None = None  # surplus does not reach it
 
 
 @dataclass(frozen=True)
@@ -98,6 +120,9 @@ class Decision:
     target: int | None = None
     overload: bool = False
     events: tuple[str, ...] = ()
+    surplus_w: float | None = None
+    surplus_needed_w: float | None = None  # what the charger's minimum takes
+    restart_at: float | None = None  # the earliest end of the pause
 
 
 def _voltage(r: Readings, phase: int) -> float:
@@ -124,15 +149,20 @@ def _charger_share(settings: Settings, r: Readings, phase: int) -> float:
     return 0
 
 
-def house_load(settings: Settings, r: Readings) -> float | None:
-    """Return the highest per-phase current used by everything but the charger."""
+def house_load(settings: Settings, r: Readings, headroom: bool = False) -> float | None:
+    """Return the highest per-phase current used by everything but the charger.
+
+    With headroom it can be negative: solar power then covers a part of what the
+    charger draws, and that part does not load the house connection.
+    """
     if not r.currents:
         return None
     loads = []
     for phase, current in enumerate(r.currents):
         if current is None:
             return None
-        loads.append(max(current - _charger_share(settings, r, phase), 0))
+        load = current - _charger_share(settings, r, phase)
+        loads.append(load if headroom else max(load, 0))
     return max(loads)
 
 
@@ -155,12 +185,15 @@ def phase_split(
     return tuple(split)
 
 
-def target_current(settings: Settings, r: Readings) -> int | None:
+def target_current(
+    settings: Settings, r: Readings, headroom: bool = False
+) -> int | None:
     """Return the charger limit that fits beside the house load."""
-    load = house_load(settings, r)
+    load = house_load(settings, r, headroom)
     if load is None:
         return None
-    free = floor(settings.phase_limit - load)
+    # Rounded so that float noise cannot cost an amp when rounding down.
+    free = floor(round(settings.phase_limit - load, 6))
     return min(max(free, settings.charger_min), settings.charger_max)
 
 
@@ -175,7 +208,14 @@ def _data_missing(settings: Settings, r: Readings) -> bool:
     """Return whether a reading that regulation depends on is missing."""
     if not r.currents or None in r.currents:
         return True
+    if surplus_active(settings, r) and r.grid_w is None:
+        return True
     return settings.has_power and r.charging and r.power_w is None
+
+
+def surplus_active(settings: Settings, r: Readings) -> bool:
+    """Return whether charging has to follow the solar surplus."""
+    return settings.has_surplus and r.surplus and r.enabled
 
 
 def _reported_limit(r: Readings) -> int | None:
@@ -200,7 +240,7 @@ def _track_time(settings: Settings, r: Readings, m: Memory) -> Memory:
     no_data = missing and r.now - no_data_since >= settings.no_data_delay
 
     # A target from incomplete readings must not count as stable.
-    wanted = None if missing else target_current(settings, r)
+    wanted = None if missing else target_current(settings, r, _headroom(settings, r, m))
     wanted_since = m.wanted_since if wanted == m.wanted else r.now
 
     return replace(
@@ -256,6 +296,70 @@ def _power_is_fresh(settings: Settings, r: Readings, m: Memory) -> bool:
     return m.confirmed_at is not None and r.power_at > m.confirmed_at
 
 
+def _headroom(settings: Settings, r: Readings, m: Memory) -> bool:
+    """Return whether solar power may be taken to carry a part of the charger.
+
+    Only if the charger's draw is measured and recent: with an assumed or an old
+    one, a car that draws less than it may looks the same as solar power.
+    """
+    return (
+        settings.has_power
+        and r.charging
+        and r.power_w is not None
+        and r.power_at is not None
+        and r.now - r.power_at <= settings.headroom_power_age
+        and _power_is_fresh(settings, r, m)
+    )
+
+
+def _watts_per_amp(settings: Settings, r: Readings) -> float:
+    """Return the power of one amp on every phase the car charges on."""
+    phases = range(max(len(r.currents), 1))
+    voltage = sum(_voltage(r, phase) for phase in phases) / len(phases)
+    return voltage * settings.surplus_phases
+
+
+def _track_surplus(settings: Settings, r: Readings, m: Memory) -> Memory:
+    """Update the average surplus and since when it is enough or not.
+
+    This also runs without a car, so that a new one can be judged at once.
+    """
+    if not settings.has_surplus or r.grid_w is None:
+        return replace(m, enough_since=None, short_since=None)
+
+    # A stopped charger may still report the power of the finished session.
+    power = r.power_w if r.charging else 0
+    if power is not None and _power_is_fresh(settings, r, m):
+        average = power - r.grid_w
+        if m.surplus_w is not None and m.surplus_at is not None:
+            weight = exp(-max(r.now - m.surplus_at, 0) / settings.surplus_average)
+            average += (m.surplus_w - average) * weight
+        m = replace(m, surplus_w=average, surplus_at=r.now)
+    if m.surplus_w is None:
+        return replace(m, enough_since=None, short_since=None)
+
+    needed = settings.charger_min * _watts_per_amp(settings, r)
+    # Half a watt keeps float noise and the average's long tail out of it.
+    if m.surplus_w + r.grid_assist_w >= needed - 0.5:
+        since = r.now if m.enough_since is None else m.enough_since
+        return replace(m, enough_since=since, short_since=None)
+    since = r.now if m.short_since is None else m.short_since
+    return replace(m, enough_since=None, short_since=since)
+
+
+def _surplus_limit(settings: Settings, r: Readings, m: Memory) -> int | None:
+    """Return the limit that uses the surplus alone, None if it does not count.
+
+    The grid's assistance is only for reaching the minimum.
+    """
+    if not surplus_active(settings, r):
+        return None
+    if m.surplus_w is None:
+        return settings.charger_min
+    amps = floor((m.surplus_w + 0.5) / _watts_per_amp(settings, r))
+    return min(max(amps, settings.charger_min), settings.charger_max)
+
+
 def _minimum(settings: Settings, r: Readings, m: Memory) -> int | None:
     """Return the minimum if it has to be sent to get or keep the charger there."""
     above = r.limit is not None and r.limit > settings.charger_min
@@ -308,27 +412,39 @@ def _repeated(settings: Settings, r: Readings, m: Memory) -> int | None:
         or not _power_is_fresh(settings, r, m)
     ):
         return None
-    return min(m.set_value, m.wanted)
+    surplus = _surplus_limit(settings, r, m)
+    return min(m.set_value, m.wanted, m.wanted if surplus is None else surplus)
 
 
 def _towards_target(settings: Settings, r: Readings, m: Memory) -> int | None:
     """Return the target if the limit may move there now."""
     if m.wanted is None or m.over_since is not None:
         return None
-    if r.now - m.wanted_since < settings.raise_stable:
+    wanted = m.wanted
+    surplus = _surplus_limit(settings, r, m)
+    if surplus is not None and surplus <= wanted:
+        wanted = surplus  # an average, so it need not prove to be stable
+    elif r.now - m.wanted_since < settings.raise_stable:
         return None
     if m.set_at is not None and r.now - m.set_at < settings.raise_min_interval:
         return None
     reported = _reported_limit(r)
     current = m.set_value if reported is None else reported
-    if current is None or m.wanted == current:
+    if current is None or wanted == current:
         return None
     uses_power = settings.has_power and r.charging
-    if reported is None and (uses_power or m.wanted > current):
+    if reported is None and (uses_power or wanted > current):
         return None
     if not _power_is_fresh(settings, r, m):
         return None
-    return m.wanted
+    if wanted > settings.phase_limit:
+        if r.power_at <= m.wanted_since:
+            # The phases changed since; it may be the car and not the sun.
+            return None
+        # In small steps, as a cloud can take this room away at any time.
+        base = max(current, floor(settings.phase_limit))
+        wanted = min(wanted, base + settings.headroom_step)
+    return wanted
 
 
 def _track_minimum(settings: Settings, r: Readings, m: Memory) -> Memory:
@@ -408,7 +524,15 @@ def _track_pause_switch(settings: Settings, r: Readings, m: Memory) -> Memory:
     if m.allowed_for < settings.readback_timeout:
         return m
     # Our resume is done, or someone else ended our pause.
-    return replace(m, paused_overload=False, paused_target=False, pause_request=None)
+    return replace(
+        m,
+        paused_overload=False,
+        paused_target=False,
+        paused_surplus=False,
+        pause_request=None,
+        # Someone wants to charge now; the surplus has to prove short once more.
+        short_since=None if m.paused_surplus else m.short_since,
+    )
 
 
 def _track_resume(settings: Settings, r: Readings, m: Memory) -> Memory:
@@ -443,14 +567,75 @@ def _unanswered(settings: Settings, r: Readings, m: Memory) -> bool:
     return _request_timed_out(settings, r, m)
 
 
+def _room_lasts(settings: Settings, r: Readings, m: Memory) -> bool:
+    """Return whether the phases have had room for long enough to resume."""
+    return m.free_since is not None and r.now - m.free_since >= settings.resume_free
+
+
+def _restart_at(settings: Settings, m: Memory) -> float | None:
+    """Return when the minimum length of the pause is over."""
+    if m.pause_started_at is None:
+        return None
+    length = settings.min_pause if m.pause_length is None else m.pause_length
+    return m.pause_started_at + length
+
+
+def _pause_is_over(settings: Settings, r: Readings, m: Memory) -> bool:
+    """Return whether the pause has lasted its minimum length."""
+    restart_at = _restart_at(settings, m)
+    return restart_at is None or r.now >= restart_at
+
+
+def _track_pause_length(
+    settings: Settings, r: Readings, before: Memory, m: Memory
+) -> Memory:
+    """Note a pause that started or ended, and how long a new one has to last.
+
+    The car's own charger does not like being switched off and on, so a pause
+    that comes soon after another one lasts twice as long.
+    """
+    was_held = before.paused_overload or before.paused_surplus
+    held = m.paused_overload or m.paused_surplus
+    if not r.connected:
+        return replace(m, pause_started_at=None, pause_ended_at=None, pause_length=None)
+    if was_held and not held:
+        return replace(m, pause_ended_at=r.now)
+    if held and not was_held:
+        length = settings.min_pause
+        repeated = (
+            m.pause_ended_at is not None
+            and r.now - m.pause_ended_at < settings.pause_repeat_window
+        )
+        if repeated and m.pause_length is not None:
+            length = max(length, min(2 * m.pause_length, settings.max_pause))
+        return replace(m, pause_started_at=r.now, pause_length=length)
+    return m
+
+
+def _surplus_pause(settings: Settings, r: Readings, m: Memory) -> bool:
+    """Return whether the charger has to be paused for want of solar power."""
+    if not surplus_active(settings, r):
+        return False
+    if m.paused_surplus:
+        return not (
+            m.enough_since is not None
+            and r.now - m.enough_since >= settings.surplus_delay
+            and _room_lasts(settings, r, m)
+            and _pause_is_over(settings, r, m)
+        )
+    # A pause for another reason goes over into this one without a restart.
+    held = m.paused_overload or m.paused_target
+    return (
+        (r.charging or held)
+        and m.short_since is not None
+        and r.now - m.short_since >= settings.surplus_delay
+    )
+
+
 def _overload_pause(settings: Settings, r: Readings, m: Memory) -> bool:
     """Return whether the charger has to be paused for an overload."""
     if m.paused_overload:
-        return not (
-            m.free_since is not None
-            and r.now - m.free_since >= settings.resume_free
-            and r.now - m.paused_overload_at >= settings.min_pause
-        )
+        return not (_room_lasts(settings, r, m) and _pause_is_over(settings, r, m))
     return (
         r.charging
         and _excess(settings, r) > 0
@@ -474,22 +659,31 @@ def _target_pause(r: Readings, m: Memory) -> bool:
 
 
 def _update_pause(
-    settings: Settings, r: Readings, m: Memory
+    settings: Settings, r: Readings, before: Memory
 ) -> tuple[bool | None, list[str], Memory]:
     """Return the pause command to send, the events and the new memory."""
+    pause, events, m = _decide_pause(settings, r, before)
+    return pause, events, _track_pause_length(settings, r, before, m)
+
+
+def _decide_pause(
+    settings: Settings, r: Readings, m: Memory
+) -> tuple[bool | None, list[str], Memory]:
+    """Return the pause command to send, the events and the new flags."""
     m = _track_pause_times(settings, r, m)
     if not settings.has_pause:
         m = replace(m, paused_overload=False, paused_target=False, pause_request=None)
-        return None, [], replace(m, allowed_at=None)
+        return None, [], replace(m, paused_surplus=False, allowed_at=None)
 
     m = _track_pause_switch(settings, r, m)
     m = _track_resume(settings, r, m)
-    was_paused = m.paused_overload or m.paused_target
+    was_paused = m.paused_overload or m.paused_target or m.paused_surplus
     if r.allowed is False and not was_paused and m.pause_request is None:
         return None, [], m  # paused by someone else
 
     events = []
     for_overload = r.connected and _overload_pause(settings, r, m)
+    for_surplus = r.connected and _surplus_pause(settings, r, m)
     if for_overload != m.paused_overload:
         if r.connected:
             events.append("overload_paused" if for_overload else "overload_resumed")
@@ -498,9 +692,11 @@ def _update_pause(
     for_target = r.connected and _target_pause(r, m)
     if for_target and not m.paused_target:
         events.append("target_reached")
-    m = replace(m, paused_target=for_target)
+    if for_surplus != m.paused_surplus and r.connected:
+        events.append("surplus_paused" if for_surplus else "surplus_resumed")
+    m = replace(m, paused_target=for_target, paused_surplus=for_surplus)
 
-    pause = for_overload or for_target
+    pause = for_overload or for_target or for_surplus
     if pause == was_paused and not _unanswered(settings, r, m):
         return None, events, m
     if not r.connected and r.allowed is not False:
@@ -544,6 +740,7 @@ def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
     if r.limit is not None:
         m = replace(m, seen_limit=r.limit)
     m = _track_confirmation(r, m)
+    m = _track_surplus(settings, r, m)
 
     overload = _excess(settings, r) > 0
     lasting = overload and r.now - m.over_since >= settings.overload_delay
@@ -594,15 +791,33 @@ def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
             status = "paused_overload"
         elif m.paused_target:
             status = "paused_target"
+        elif m.paused_surplus:
+            status = "paused_surplus"
+
+    target = target_current(settings, r, _headroom(settings, r, m))
+    surplus = _surplus_limit(settings, r, m)
+    if target is not None and surplus is not None:
+        target = min(target, surplus)
+    restart_at = _restart_at(settings, m)
+    held = m.paused_overload or m.paused_surplus
+    if not held or restart_at is None or restart_at <= r.now:
+        restart_at = None
 
     decision = Decision(
         set_limit=value,
         pause=pause,
         set_to_target=set_to_target,
         status=status,
-        target=target_current(settings, r),
+        target=target,
         overload=overload,
         events=tuple(events),
+        surplus_w=m.surplus_w if settings.has_surplus else None,
+        surplus_needed_w=(
+            settings.charger_min * _watts_per_amp(settings, r)
+            if settings.has_surplus
+            else None
+        ),
+        restart_at=restart_at,
     )
     return decision, m
 

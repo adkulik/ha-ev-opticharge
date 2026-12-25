@@ -19,11 +19,16 @@ from custom_components.ev_opticharge.const import (
     CONF_CHARGING_STATES,
     CONF_CONNECTED_STATES,
     CONF_CURRENT_SENSORS,
+    CONF_GRID_EXPORT_SENSOR,
+    CONF_GRID_INVERTED,
+    CONF_GRID_POWER_SENSOR,
     CONF_LIMIT_ENTITY,
+    CONF_MIN_PAUSE,
     CONF_PAUSE_SWITCH,
     CONF_PHASE_LIMIT,
     CONF_POWER_SENSOR,
     CONF_STATUS_SENSOR,
+    CONF_SURPLUS_PHASES,
     CONF_VOLTAGE_SENSORS,
     DOMAIN,
 )
@@ -123,11 +128,113 @@ async def test_user_flow_keeps_optional_fields(hass):
     result = await start(hass, REQUIRED)
     result = await submit(hass, result, RANGE)
     result = await submit(hass, result, optional)
+    assert result["step_id"] == "surplus"
+    result = await submit(hass, result, {})
     assert result["step_id"] == "charger_states"
     result = await submit(hass, result, CHARGER_STATES)
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["options"] == {**OPTIONS, **optional, **CHARGER_STATES}
+    assert result["options"] == {
+        **OPTIONS,
+        **optional,
+        CONF_MIN_PAUSE: 10,
+        **CHARGER_STATES,
+    }
+
+
+POWER_AND_PAUSE = {
+    CONF_POWER_SENSOR: "sensor.charger_power",
+    CONF_PAUSE_SWITCH: "switch.charger_pause",
+}
+GRID = "sensor.grid_power"
+EXPORT = "sensor.grid_export"
+
+
+@pytest.mark.parametrize("missing", [CONF_POWER_SENSOR, CONF_PAUSE_SWITCH])
+async def test_surplus_step_needs_a_power_sensor_and_a_pause_switch(hass, missing):
+    result = await to_optional(hass)
+    optional = {key: v for key, v in POWER_AND_PAUSE.items() if key != missing}
+    result = await submit(hass, result, optional)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert (CONF_MIN_PAUSE in result["options"]) is (missing == CONF_POWER_SENSOR)
+
+
+async def test_surplus_step_stores_whole_numbers_and_what_is_set(hass):
+    result = await to_optional(hass)
+    result = await submit(hass, result, {**POWER_AND_PAUSE, CONF_MIN_PAUSE: 25.0})
+    assert suggested(result) == {CONF_SURPLUS_PHASES: 2}
+    result = await submit(
+        hass,
+        result,
+        {
+            CONF_GRID_POWER_SENSOR: GRID,
+            CONF_GRID_INVERTED: True,
+            CONF_SURPLUS_PHASES: 1.0,
+        },
+    )
+    options = result["options"]
+    assert options[CONF_GRID_POWER_SENSOR] == GRID
+    assert options[CONF_GRID_INVERTED] is True
+    assert CONF_GRID_EXPORT_SENSOR not in options
+    for key, value in ((CONF_SURPLUS_PHASES, 1), (CONF_MIN_PAUSE, 25)):
+        assert options[key] == value
+        assert type(options[key]) is int
+
+
+@pytest.mark.parametrize(
+    ("user_input", "errors"),
+    [
+        (
+            {CONF_GRID_EXPORT_SENSOR: EXPORT},
+            {CONF_GRID_POWER_SENSOR: "grid_power_missing"},
+        ),
+        (
+            {CONF_GRID_POWER_SENSOR: GRID, CONF_GRID_EXPORT_SENSOR: GRID},
+            {CONF_GRID_EXPORT_SENSOR: "same_sensor"},
+        ),
+        (
+            {
+                CONF_GRID_POWER_SENSOR: GRID,
+                CONF_GRID_EXPORT_SENSOR: EXPORT,
+                CONF_GRID_INVERTED: True,
+            },
+            {CONF_GRID_INVERTED: "inverted_with_export"},
+        ),
+    ],
+)
+async def test_surplus_step_refuses_what_does_not_fit(hass, user_input, errors):
+    result = await to_optional(hass)
+    result = await submit(hass, result, POWER_AND_PAUSE)
+    result = await submit(hass, result, user_input)
+    assert result["step_id"] == "surplus"
+    assert result["errors"] == errors
+    result = await submit(hass, result, {CONF_GRID_POWER_SENSOR: GRID})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_options_suggest_and_can_clear_the_surplus_sensors(hass):
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=LIMIT,
+        options={
+            **OPTIONS,
+            **POWER_AND_PAUSE,
+            CONF_MIN_PAUSE: 30,
+            CONF_GRID_POWER_SENSOR: GRID,
+            CONF_GRID_EXPORT_SENSOR: EXPORT,
+            CONF_SURPLUS_PHASES: 1,
+        },
+    )
+    entry.add_to_hass(hass)
+    result = await options_to_optional(hass, entry)
+    assert suggested(result)[CONF_MIN_PAUSE] == 30
+    result = await submit_options(hass, result, {**POWER_AND_PAUSE, CONF_MIN_PAUSE: 30})
+    assert suggested(result)[CONF_GRID_POWER_SENSOR] == GRID
+    assert suggested(result)[CONF_GRID_EXPORT_SENSOR] == EXPORT
+    assert suggested(result)[CONF_SURPLUS_PHASES] == 1
+    result = await submit_options(hass, result, {CONF_SURPLUS_PHASES: 1})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == {**OPTIONS, **POWER_AND_PAUSE, CONF_MIN_PAUSE: 30}
 
 
 @pytest.mark.parametrize("limit_state", [None, {}])

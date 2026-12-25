@@ -30,16 +30,28 @@ from .const import (
     CONF_CHARGING_STATES,
     CONF_CONNECTED_STATES,
     CONF_CURRENT_SENSORS,
+    CONF_GRID_EXPORT_SENSOR,
+    CONF_GRID_INVERTED,
+    CONF_GRID_POWER_SENSOR,
     CONF_LIMIT_ENTITY,
+    CONF_MIN_PAUSE,
     CONF_PAUSE_SWITCH,
     CONF_PHASE_LIMIT,
     CONF_POWER_SENSOR,
     CONF_SOC_ESTIMATE_SENSOR,
     CONF_SOC_SENSOR,
     CONF_STATUS_SENSOR,
+    CONF_SURPLUS_PHASES,
     CONF_VOLTAGE_SENSORS,
+    DEFAULT_MIN_PAUSE,
 )
 from .core import Readings, Settings
+
+
+def has_surplus(options: Mapping[str, Any]) -> bool:
+    """Return whether everything that surplus charging needs is set up."""
+    needed = (CONF_GRID_POWER_SENSOR, CONF_POWER_SENSOR, CONF_PAUSE_SWITCH)
+    return all(key in options for key in needed)
 
 
 def settings_from(options: Mapping[str, Any]) -> Settings:
@@ -50,6 +62,11 @@ def settings_from(options: Mapping[str, Any]) -> Settings:
         charger_max=options[CONF_CHARGER_MAX],
         has_power=CONF_POWER_SENSOR in options,
         has_pause=CONF_PAUSE_SWITCH in options,
+        min_pause=options.get(CONF_MIN_PAUSE, DEFAULT_MIN_PAUSE) * 60,
+        has_surplus=has_surplus(options),
+        surplus_phases=options.get(
+            CONF_SURPLUS_PHASES, len(options[CONF_CURRENT_SENSORS])
+        ),
     )
 
 
@@ -154,6 +171,7 @@ class SourceReader:
             soc=_number(self._state(CONF_SOC_SENSOR)),
             soc_estimate=_number(self._state(CONF_SOC_ESTIMATE_SENSOR)),
             car_charging=self._read_car_charging(),
+            grid_w=self._read_grid_power(),
             **controls,
         )
 
@@ -161,6 +179,20 @@ class SourceReader:
         """Return the state of a configured entity, None if there is none."""
         entity_id = self._options.get(key)
         return None if entity_id is None else self._hass.states.get(entity_id)
+
+    def _read_grid_power(self) -> float | None:
+        """Return the net power taken from the grid, negative while exporting."""
+        power = _number(
+            self._state(CONF_GRID_POWER_SENSOR), PowerConverter, UnitOfPower.WATT
+        )
+        if power is None:
+            return None
+        if CONF_GRID_EXPORT_SENSOR in self._options:
+            export = _number(
+                self._state(CONF_GRID_EXPORT_SENSOR), PowerConverter, UnitOfPower.WATT
+            )
+            return None if export is None else power - export
+        return -power if self._options.get(CONF_GRID_INVERTED) else power
 
     def _known(self, key: str) -> str | None:
         """Return the state text of a configured entity, None if it is not known."""

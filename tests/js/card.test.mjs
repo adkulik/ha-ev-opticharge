@@ -178,6 +178,8 @@ const KEYS = [
   "use_window",
   "window_start",
   "window_end",
+  "surplus_charging",
+  "grid_assist",
 ];
 
 function registry(deviceId, prefix) {
@@ -194,7 +196,7 @@ function registry(deviceId, prefix) {
   return entries;
 }
 
-test("the nine entities are found by what they are, not by their names", () => {
+test("the entities are found by what they are, not by their names", () => {
   const hass = {
     entities: {
       ...registry("dev1", "renamed_by_the_user"),
@@ -262,4 +264,46 @@ test("only the limit is named while it is not known whether a car charges", () =
 test("a status that is not a status has the neutral tone", () => {
   assert.equal(statusTone("constructor"), "off");
   assert.equal(statusTone(undefined), "off");
+});
+
+const { restartNote } = card;
+const waiting = (extra = {}) =>
+  view({ status: "paused_surplus", surplus_kw: 1.8, surplus_needed_kw: 4.1, ...extra });
+
+test("waiting for sun tells the surplus and what is needed", () => {
+  assert.equal(
+    sentence(waiting(), settings({ assist: 0 }), en),
+    "Waiting for sun: 1.8 kW surplus, 4.1 kW needed.",
+  );
+  assert.equal(
+    sentence(waiting(), settings({ assist: 2 }), en),
+    "Waiting for sun: 1.8 kW surplus, 4.1 kW needed, 2 kW may come from the grid.",
+  );
+  assert.equal(
+    sentence(waiting(), settings({ assist: 2 }), STRINGS.hu),
+    "Napra vár: 1.8 kW a többlet, 4.1 kW kell, ebből 2 kW jöhet a hálózatból.",
+  );
+});
+
+test("a house that imports has no surplus, not a negative one", () => {
+  assert.match(sentence(waiting({ surplus_kw: -0.6 }), settings(), en), /: 0 kW surplus/);
+});
+
+test("waiting for sun without numbers stays a sentence", () => {
+  assert.equal(sentence(waiting({ surplus_kw: null }), settings(), en), "Waiting for sun.");
+});
+
+test("the earliest restart is told only while it is ahead", () => {
+  const at = Date.parse("2026-06-15T10:15:00+00:00");
+  const held = { restart_at: "2026-06-15T10:15:00+00:00" };
+  assert.match(restartNote(held, en, "en", at - 60000), /^ Earliest restart: \d{2}:15.*\.$/);
+  assert.equal(restartNote(held, en, "en", at), "");
+  for (const none of [{}, { restart_at: null }, { restart_at: "soon" }]) {
+    assert.equal(restartNote(none, en, "en", at), "");
+  }
+  assert.match(restartNote(held, en, "not a language", at - 60000), /:15/);
+});
+
+test("waiting for sun is no fault", () => {
+  assert.equal(statusTone("paused_surplus"), "off");
 });

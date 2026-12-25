@@ -10,7 +10,7 @@ ha-card{display:block;background:var(--card,#fff);border-radius:12px;border:1px 
 import "/custom_components/ev_opticharge/frontend/ev-opticharge-card.js";
 customElements.define("ha-card", class extends HTMLElement { connectedCallback(){ this.style.cssText="display:block;background:var(--card,#fff);border-radius:12px;border:1px solid var(--divider-color,#dde3e6)"; } });
 window.calls = [];
-function reg(){const e={};for(const k of ["status","target_current","overload","dynamic_limit","charge_to_target","charge_target","use_window","window_start","window_end"]) e["x."+k]={entity_id:"x."+k,device_id:"d1",platform:"ev_opticharge",translation_key:k};return e;}
+function reg(){const e={};for(const k of ["status","target_current","overload","dynamic_limit","charge_to_target","charge_target","use_window","window_start","window_end","surplus_charging","grid_assist"]) e["x."+k]={entity_id:"x."+k,device_id:"d1",platform:"ev_opticharge",translation_key:k};return e;}
 function hass(o={}){
  const phases=o.phases??[{current:14,house:5,charger:9},{current:11,house:2,charger:9},{current:16,house:7,charger:9}];
  const h={language:o.lang??"hu",themes:{darkMode:!!o.dark},entities:o.entities??reg(),
@@ -18,7 +18,8 @@ function hass(o={}){
    "x.status":{state:o.status??"monitoring",attributes:o.attrs??{phases,phase_limit:16,charger_min:6,charger_max:16,limit:9,soc:64,connected:true,charging:true,has_pause:true,has_target:true}},
    "x.dynamic_limit":{state:"on",attributes:{}},"x.charge_to_target":{state:"on",attributes:{}},
    "x.charge_target":{state:"80",attributes:{min:50,max:100,step:5}},"x.use_window":{state:o.window??"off",attributes:{}},
-   "x.window_start":{state:"22:00:00",attributes:{}},"x.window_end":{state:"06:00:00",attributes:{}}},
+   "x.window_start":{state:"22:00:00",attributes:{}},"x.window_end":{state:"06:00:00",attributes:{}},
+   "x.surplus_charging":{state:"on",attributes:{}},"x.grid_assist":{state:"2.0",attributes:{min:0,max:11,step:0.1}}},
   callService:(d,s,data)=>{window.calls.push([d,s,data]);return o.fail?Promise.reject(new Error("no")):Promise.resolve();},
   formatEntityState:(s)=>s.state};
  return h;}
@@ -27,6 +28,6 @@ try{localStorage.setItem("ev-opticharge-card-settings-open","1")}catch{}
 window.cards={a:add("a",{}),b:add("b",{dark:true,window:"on"})};
 try{localStorage.setItem("ev-opticharge-card-settings-open","0")}catch{}
 window.cards.c=add("c",{status:"reducing",lang:"en",phases:[{current:14,house:5,charger:9},{current:11,house:2,charger:9},{current:20,house:11,charger:9}]});
-window.cards.d=add("d",{status:"monitoring",attrs:{}});
+window.cards.d=add("d",{status:"paused_surplus",attrs:{phases:[{current:3,house:3,charger:0},{current:2,house:2,charger:0},{current:4,house:4,charger:0}],phase_limit:16,charger_min:6,charger_max:16,limit:6,soc:64,connected:true,charging:false,has_pause:true,has_target:true,has_surplus:true,surplus_kw:1.8,surplus_needed_kw:4.1,restart_at:new Date(Date.now()+9e5).toISOString()}});
 window.hassOf=hass; window.ready=true;
 </script></body></html>

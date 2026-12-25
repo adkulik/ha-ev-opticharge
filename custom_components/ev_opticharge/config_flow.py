@@ -13,6 +13,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     EntitySelector,
     EntitySelectorConfig,
     NumberSelector,
@@ -32,18 +33,26 @@ from .const import (
     CONF_CHARGING_STATES,
     CONF_CONNECTED_STATES,
     CONF_CURRENT_SENSORS,
+    CONF_GRID_EXPORT_SENSOR,
+    CONF_GRID_INVERTED,
+    CONF_GRID_POWER_SENSOR,
     CONF_LIMIT_ENTITY,
+    CONF_MIN_PAUSE,
     CONF_PAUSE_SWITCH,
     CONF_PHASE_LIMIT,
     CONF_POWER_SENSOR,
     CONF_SOC_ESTIMATE_SENSOR,
     CONF_SOC_SENSOR,
     CONF_STATUS_SENSOR,
+    CONF_SURPLUS_PHASES,
     CONF_VOLTAGE_SENSORS,
     DEFAULT_CHARGER_MAX,
     DEFAULT_CHARGER_MIN,
+    DEFAULT_MIN_PAUSE,
     DEFAULT_PHASE_LIMIT,
     DOMAIN,
+    HIGHEST_MIN_PAUSE,
+    LOWEST_MIN_PAUSE,
     MAX_PHASES,
     TITLE,
 )
@@ -90,9 +99,30 @@ OPTIONAL_SCHEMA = vol.Schema(
         vol.Optional(CONF_POWER_SENSOR): _entity("sensor"),
         vol.Optional(CONF_STATUS_SENSOR): _entity(["sensor", "binary_sensor"]),
         vol.Optional(CONF_PAUSE_SWITCH): _entity("switch"),
+        vol.Optional(CONF_MIN_PAUSE, default=DEFAULT_MIN_PAUSE): NumberSelector(
+            NumberSelectorConfig(
+                min=LOWEST_MIN_PAUSE,
+                max=HIGHEST_MIN_PAUSE,
+                step=1,
+                unit_of_measurement="min",
+                mode=NumberSelectorMode.BOX,
+            )
+        ),
         vol.Optional(CONF_SOC_SENSOR): _entity("sensor"),
         vol.Optional(CONF_SOC_ESTIMATE_SENSOR): _entity("sensor"),
         vol.Optional(CONF_CAR_STATE_SENSOR): _entity(["sensor", "binary_sensor"]),
+    }
+)
+SURPLUS_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_GRID_POWER_SENSOR): _entity("sensor"),
+        vol.Optional(CONF_GRID_EXPORT_SENSOR): _entity("sensor"),
+        vol.Optional(CONF_GRID_INVERTED, default=False): BooleanSelector(),
+        vol.Optional(CONF_SURPLUS_PHASES): NumberSelector(
+            NumberSelectorConfig(
+                min=1, max=MAX_PHASES, step=1, mode=NumberSelectorMode.BOX
+            )
+        ),
     }
 )
 # A sensor with a text state is of no use without the states that matter.
@@ -131,7 +161,27 @@ def _required_errors(user_input: Mapping[str, Any]) -> dict[str, str]:
 
 def _optional_values(user_input: Mapping[str, Any]) -> dict[str, Any]:
     """Return the optional fields that hold a value."""
-    return {key: value for key, value in user_input.items() if value}
+    values = {key: value for key, value in user_input.items() if value}
+    # Without a way to pause its length means nothing.
+    if CONF_MIN_PAUSE in values:
+        if CONF_PAUSE_SWITCH in values:
+            values[CONF_MIN_PAUSE] = int(values[CONF_MIN_PAUSE])
+        else:
+            del values[CONF_MIN_PAUSE]
+    return values
+
+
+def _surplus_errors(values: Mapping[str, Any]) -> dict[str, str]:
+    """Check the step with the grid's power."""
+    if CONF_GRID_EXPORT_SENSOR not in values:
+        return {}
+    if CONF_GRID_POWER_SENSOR not in values:
+        return {CONF_GRID_POWER_SENSOR: "grid_power_missing"}
+    if values[CONF_GRID_EXPORT_SENSOR] == values[CONF_GRID_POWER_SENSOR]:
+        return {CONF_GRID_EXPORT_SENSOR: "same_sensor"}
+    if CONF_GRID_INVERTED in values:
+        return {CONF_GRID_INVERTED: "inverted_with_export"}
+    return {}
 
 
 def _optional_errors(values: Mapping[str, Any]) -> dict[str, str]:
@@ -242,9 +292,34 @@ class _SettingsSteps:
             errors = _optional_errors(values)
             if not errors:
                 self._options.update(values)
+                if CONF_POWER_SENSOR in values and CONF_PAUSE_SWITCH in values:
+                    return await self.async_step_surplus()
                 return await self._async_next_states_step(None)
         suggested = self._saved if user_input is None else user_input
         return self._form("optional", OPTIONAL_SCHEMA, suggested, errors)
+
+    async def async_step_surplus(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the grid's power, which surplus charging follows."""
+        errors: dict[str, str] = {}
+        phases = len(self._options[CONF_CURRENT_SENSORS])
+        if user_input is not None:
+            values = {key: value for key, value in user_input.items() if value}
+            errors = _surplus_errors(values)
+            if not errors:
+                if CONF_GRID_POWER_SENSOR in values:
+                    values[CONF_SURPLUS_PHASES] = int(
+                        values.get(CONF_SURPLUS_PHASES, phases)
+                    )
+                    self._options.update(values)
+                return await self._async_next_states_step(None)
+        suggested = (
+            {CONF_SURPLUS_PHASES: phases, **self._saved}
+            if user_input is None
+            else user_input
+        )
+        return self._form("surplus", SURPLUS_SCHEMA, suggested, errors)
 
     async def _async_next_states_step(self, after: str | None) -> ConfigFlowResult:
         """Go to the next sensor whose states have to be chosen, or save."""

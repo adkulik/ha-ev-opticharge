@@ -269,12 +269,14 @@ async def test_overload_at_the_minimum_pauses_and_resumes(home):
     assert status(entry) == "paused_overload"
 
     home.currents(3, 3)
-    await home.advance(170)
+    await home.advance(590)
     assert home.resume_calls == []
     await home.advance(10)
     assert len(home.resume_calls) == 1
     assert home.resume_calls[0].data == {"entity_id": PAUSE}
-    assert home.events == ["overload_paused", "overload_resumed"]
+    # The simulated charger does not follow the limits sent to it.
+    events = [event for event in home.events if event != "limit_not_applied"]
+    assert events == ["overload_paused", "overload_resumed"]
 
 
 async def test_limit_is_not_raised_while_paused_without_status_and_power(home):
@@ -556,7 +558,7 @@ async def test_damaged_storage_is_repaired(home, hass_storage):
     assert controller.target_soc == 80
     assert status(entry) == "paused_overload"
     # A pause that began at an unknown time starts over.
-    await home.advance(170)
+    await home.advance(590)
     assert home.resume_calls == []
     await home.advance(10)
     assert len(home.resume_calls) == 1

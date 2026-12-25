@@ -32,6 +32,10 @@ NAMES = {
     "charging",
     "has_pause",
     "has_target",
+    "has_surplus",
+    "surplus_kw",
+    "surplus_needed_kw",
+    "restart_at",
     "version",
 }
 

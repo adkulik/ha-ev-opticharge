@@ -39,6 +39,11 @@ class Plant:
         self.power_w = 0.0
         self.power_at = 0
         self.power_stuck = False
+        self.power_on_change = False
+        self.currents_every = 10
+        self.currents_at = 0
+        self.metered = 0.0
+        self.unsigned = False
         self.grid_known = True
         self.log = []
 
@@ -58,10 +63,15 @@ class Plant:
         if self.sent is not None:
             self.limit, self.sent = self.sent, None
         if self.now % 30 == 0 and not self.power_stuck:
-            self.power_w, self.power_at = self.draw * 690, self.now
+            changed = self.power_w != self.draw * 690
+            if changed or not self.power_on_change:
+                self.power_w, self.power_at = self.draw * 690, self.now
+        if self.now % self.currents_every == 0:
+            self.metered, self.currents_at = self.current, self.now
         readings = Readings(
             now=self.now,
-            currents=(self.current,) * 3,
+            currents=(abs(self.metered) if self.unsigned else self.metered,) * 3,
+            currents_at=self.currents_at,
             limit=self.limit,
             power_w=self.power_w,
             power_at=self.power_at,
@@ -370,7 +380,10 @@ def test_missing_grid_power_keeps_a_surplus_pause():
     plant.solar_a = 14
     decision = plant.run(3600)
     assert not plant.allowed
-    assert decision.status == "no_data"
+    # Not "no_data": that would read as charging at the minimum.
+    assert decision.status == "paused_surplus"
+    assert decision.surplus_w is None
+    assert "no_data" in plant.events()
 
 
 def test_missing_grid_power_does_not_matter_without_surplus_charging():
@@ -539,11 +552,65 @@ def test_the_chargers_maximum_is_the_end():
 
 def test_export_without_a_direction_never_raises_the_limit_too_far():
     """A meter that shows 4 A for an export of 4 A gives less, not more."""
-    plant = headroom_plant(house_a=0, solar_a=20)
-    real = type(plant).current
-    try:
-        type(plant).current = property(lambda self: abs(real.fget(self)))
-        plant.run(7200)
-        assert real.fget(plant) <= 16
-    finally:
-        type(plant).current = real
+    plant = headroom_plant(house_a=0, solar_a=20, unsigned=True)
+    for _ in range(720):
+        plant.tick()
+        assert plant.current <= 16
+
+
+@pytest.mark.parametrize("every", [10, 60, 120, 300, 600])
+def test_slow_current_sensors_are_not_taken_for_solar_power(every):
+    plant = headroom_plant(currents_every=every)
+    for _ in range(1440):
+        plant.tick()
+        # 1 A for the house may be missed while the first reading is awaited.
+        assert plant.current <= 17
+
+
+# Meters and sensors with habits
+
+
+def test_a_power_sensor_that_reports_changes_only_does_not_hide_the_dark():
+    plant = Plant()
+    plant.power_on_change = True
+    plant.car_max = 10
+    plant.solar_a = 15
+    plant.run(1800)
+    assert plant.allowed
+    plant.solar_a = 0
+    plant.run(1200)
+    assert not plant.allowed
+
+
+@pytest.mark.parametrize("exported", [8, 11, 15, 19])
+def test_strong_export_on_a_meter_without_direction_resumes(exported):
+    plant = Plant()
+    plant.unsigned = True
+    plant.connected = False
+    plant.run(400)
+    plant.connected = True
+    plant.run(400)
+    assert not plant.allowed
+    plant.solar_a = plant.house_a + exported
+    plant.run(1800)
+    assert plant.allowed
+    assert plant.commands()[-1][1] is False
+
+
+def test_a_real_load_beside_export_on_other_phases_still_holds_the_pause():
+    readings = Readings(
+        now=1000,
+        currents=(14.0, -20.0, -20.0),
+        limit=6,
+        connected=True,
+        charging=False,
+        allowed=False,
+        grid_w=-6000,
+        surplus=True,
+    )
+    memory = Memory(
+        paused_surplus=True, pause_started_at=0, enough_since=0, surplus_w=6000.0
+    )
+    decision, after = step(SETTINGS, readings, memory)
+    assert decision.pause is None
+    assert after.free_since is None

@@ -113,7 +113,7 @@ the charger's minimum.
   when none does.
 - If the grid power is missing for 60 seconds while surplus charging is on, the
   `no_data` rule applies: minimum current. A surplus pause that is already held
-  stays until there is data again.
+  stays, and stays the status shown, until there is data again.
 
 ## 3. Solar headroom
 
@@ -124,8 +124,9 @@ Today the house load is never taken as less than zero, which stops this. It may
 become negative, per phase, when all of this holds:
 
 - the charger is charging and its power is measured, not assumed;
-- that reading belongs to the present limit and was reported at most 3 minutes
-  ago. Otherwise a car that draws less than allowed would look like solar power.
+- that reading and the phase currents belong to the present limit and were
+  reported at most 3 minutes ago. Otherwise a car that draws less than allowed,
+  or a slow meter, would look like solar power.
 
 The phase with the least room decides. The charger's configured maximum is the
 upper bound. Above the phase limit one change raises by at most 2 A.
@@ -140,7 +141,9 @@ overload rule acts, normally 20 to 30 seconds plus the charger's reaction time.
 The README has to say so.
 
 If the phase currents have no direction, export looks like load. That gives a
-lower limit, never a higher one.
+lower limit, never a higher one. To resume from a pause, net export of at least
+the charger's minimum counts as room when no phase current is negative, or strong
+export would hold the pause.
 
 ## What the user sees
 

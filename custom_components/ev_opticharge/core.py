@@ -38,9 +38,11 @@ class Settings:
     surplus_phases: int = 3
     surplus_average: float = 120
     surplus_delay: float = 300
-    # Above the phase limit: amps per raise, and how old the power reading may be.
+    # From then on an unchanged power reading counts for the present limit too.
+    surplus_power_wait: float = 300
+    # Above the phase limit: amps per raise, and how old the readings may be.
     headroom_step: int = 2
-    headroom_power_age: float = 180
+    headroom_age: float = 180
     # Minimum gap between two overload reductions, used by the regulation step.
     reduce_guard: float = 20
 
@@ -51,6 +53,7 @@ class Readings:
 
     now: float
     currents: tuple[float | None, ...]
+    currents_at: float | None = None  # when the oldest of them was reported
     voltages: tuple[float | None, ...] = ()
     limit: float | None = None  # charger limit as the charger reports it
     power_w: float | None = None
@@ -299,15 +302,18 @@ def _power_is_fresh(settings: Settings, r: Readings, m: Memory) -> bool:
 def _headroom(settings: Settings, r: Readings, m: Memory) -> bool:
     """Return whether solar power may be taken to carry a part of the charger.
 
-    Only if the charger's draw is measured and recent: with an assumed or an old
-    one, a car that draws less than it may looks the same as solar power.
+    Only if the charger's draw is measured and all readings are recent: phase
+    currents from before a raise beside the power after it, or a car that draws
+    less than an assumed current, look the same as solar power.
     """
+    if not (settings.has_power and r.charging) or r.power_w is None:
+        return False
+    if r.power_at is None or r.currents_at is None:
+        return False
+    oldest = min(r.power_at, r.currents_at)
     return (
-        settings.has_power
-        and r.charging
-        and r.power_w is not None
-        and r.power_at is not None
-        and r.now - r.power_at <= settings.headroom_power_age
+        r.now - oldest <= settings.headroom_age
+        and (m.confirmed_at is None or r.currents_at > m.confirmed_at)
         and _power_is_fresh(settings, r, m)
     )
 
@@ -329,7 +335,10 @@ def _track_surplus(settings: Settings, r: Readings, m: Memory) -> Memory:
 
     # A stopped charger may still report the power of the finished session.
     power = r.power_w if r.charging else 0
-    if power is not None and _power_is_fresh(settings, r, m):
+    # A sensor that reports changes only stays silent if the car draws the same
+    # after a new limit; waiting for it for ever would hide a loss of the sun.
+    waited = m.set_at is not None and r.now - m.set_at >= settings.surplus_power_wait
+    if power is not None and (waited or _power_is_fresh(settings, r, m)):
         average = power - r.grid_w
         if m.surplus_w is not None and m.surplus_at is not None:
             weight = exp(-max(r.now - m.surplus_at, 0) / settings.surplus_average)
@@ -438,8 +447,8 @@ def _towards_target(settings: Settings, r: Readings, m: Memory) -> int | None:
     if not _power_is_fresh(settings, r, m):
         return None
     if wanted > settings.phase_limit:
-        if r.power_at <= m.wanted_since:
-            # The phases changed since; it may be the car and not the sun.
+        if min(r.power_at, r.currents_at) <= m.wanted_since:
+            # The picture changed since; it may be the car and not the sun.
             return None
         # In small steps, as a cloud can take this room away at any time.
         base = max(current, floor(settings.phase_limit))
@@ -478,6 +487,15 @@ def _has_room(settings: Settings, r: Readings) -> bool:
     """Return whether every phase has room for the charger at its minimum."""
     if not r.currents or None in r.currents:
         return False
+    if (
+        settings.has_surplus
+        and r.grid_w is not None
+        and r.grid_w <= -settings.charger_min * _watts_per_amp(settings, r)
+        and min(r.currents) >= 0
+    ):
+        # Export without a negative current: this meter shows no direction, so
+        # what looks like a load is solar power that the car can take.
+        return True
     return _excess(settings, r) <= -settings.charger_min
 
 
@@ -786,7 +804,8 @@ def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
         status = "reducing"
     else:
         status = "monitoring"
-    if status != "no_data":
+    # A surplus pause goes on without data; "no_data" would read as charging.
+    if status != "no_data" or m.paused_surplus:
         if m.paused_overload:
             status = "paused_overload"
         elif m.paused_target:
@@ -811,7 +830,9 @@ def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
         target=target,
         overload=overload,
         events=tuple(events),
-        surplus_w=m.surplus_w if settings.has_surplus else None,
+        surplus_w=(
+            m.surplus_w if settings.has_surplus and r.grid_w is not None else None
+        ),
         surplus_needed_w=(
             settings.charger_min * _watts_per_amp(settings, r)
             if settings.has_surplus

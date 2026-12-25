@@ -92,16 +92,22 @@ the grid, averaged over 2 minutes. The phase limit applies all the same.
   room for 2 minutes and the minimum pause is over. Switching surplus charging off
   resumes at once.
 - It only works while "Dynamic limit" is on. While that is off the charger is held
-  at its minimum and draws from the grid.
+  at its minimum and draws from the grid, and a surplus pause ends. **So with the
+  time window, the car charges at its minimum from the grid once the window
+  ends.** Leave the time window off if you only want solar power.
 - If the grid's power is missing for 60 seconds the charger goes to its minimum.
-  A pause that is already there stays.
+  A surplus pause that is already there stays until the sensor is back; the
+  `no_data` event tells you.
+- If you resume a surplus pause by hand with the charger's own switch, charging
+  is paused again after some minutes. Switch surplus charging off instead.
 - A home battery that takes the surplus hides it from the meter, so it goes first.
 
 **Solar headroom.** If the car draws 16 A while the meter shows 14 A, solar power
 covers 2 A and the house connection still has room. The charger may then go above
 the phase limit, up to its maximum current, by at most 2 A per change. This needs
-a charger power sensor that has reported within the last 3 minutes. It has no
-switch: it only matters if the charger's maximum is set above the phase limit.
+a charger power sensor and phase current sensors that have all reported within the
+last 3 minutes, and one current sensor for every phase the car charges on. It has
+no switch: it only matters if the charger's maximum is set above the phase limit.
 
 **Charge target.** With "Charge to target" on, charging is paused when the state
 of charge reaches the target while the car is charging. It resumes when the state
@@ -271,7 +277,8 @@ The values you set are kept over restarts.
 
 If several apply, the first in this order is shown:
 
-1. `no_data`, only while "Dynamic limit" is on and a car is connected
+1. `no_data`, only while "Dynamic limit" is on, a car is connected and there is
+   no surplus pause
 2. `paused_overload`
 3. `paused_target`
 4. `paused_surplus`

@@ -158,9 +158,15 @@ class SourceReader:
         connected, charging = self._read_charger_status(
             currents, allowed, now, paused_at
         )
+        reported = [
+            state.last_reported.timestamp()
+            for entity_id in options[CONF_CURRENT_SENSORS]
+            if (state := self._hass.states.get(entity_id)) is not None
+        ]
         return Readings(
             now=now,
             currents=currents,
+            currents_at=min(reported, default=None),
             voltages=voltages,
             limit=_number(self._state(CONF_LIMIT_ENTITY)),
             power_w=power_w,

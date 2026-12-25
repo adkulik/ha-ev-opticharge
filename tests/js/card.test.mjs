@@ -290,7 +290,7 @@ test("a house that imports has no surplus, not a negative one", () => {
 });
 
 test("waiting for sun without numbers stays a sentence", () => {
-  assert.equal(sentence(waiting({ surplus_kw: null }), settings(), en), "Waiting for sun.");
+  assert.equal(sentence(waiting({ surplus_kw: null }), settings(), en), "Waiting for sun. The surplus is not known right now.");
 });
 
 test("the earliest restart is told only while it is ahead", () => {

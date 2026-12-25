@@ -8,6 +8,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .controller import EvOptiChargeConfigEntry
 from .entity import EvOptiChargeEntity
+from .readings import has_surplus
 
 # The value of the controller behind each switch.
 SWITCHES = {
@@ -15,6 +16,8 @@ SWITCHES = {
     "charge_to_target": "to_target",
     "use_window": "use_window",
 }
+# Only with the sensors that surplus charging needs.
+SURPLUS_SWITCHES = {"surplus_charging": "surplus"}
 
 
 async def async_setup_entry(
@@ -23,8 +26,11 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the switches."""
+    switches = dict(SWITCHES)
+    if has_surplus(entry.options):
+        switches |= SURPLUS_SWITCHES
     async_add_entities(
-        ControllerSwitch(entry, key, name) for key, name in SWITCHES.items()
+        ControllerSwitch(entry, key, name) for key, name in switches.items()
     )
 
 

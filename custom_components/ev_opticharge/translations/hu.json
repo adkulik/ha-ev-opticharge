@@ -22,7 +22,7 @@
         },
         "data_description": {
           "charger_min": "A legkisebb áramerősség, amelyet a töltő elfogad.",
-          "charger_max": "A legnagyobb áramerősség, amelyet a töltő használhat."
+          "charger_max": "A legnagyobb áram, amelyet a töltő használhat. A fázisonkénti korlát fölé csak akkor megy, amikor a különbséget a napelem fedezi. A töltő saját kábelének és kismegszakítójának is bírnia kell, mert azokat a fázisonkénti korlát nem védi."
         }
       },
       "optional": {
@@ -33,6 +33,7 @@
           "power_sensor": "Töltő teljesítményérzékelője",
           "status_sensor": "Töltő állapotérzékelője",
           "pause_switch": "Töltő szüneteltető kapcsolója",
+          "min_pause": "Legrövidebb szünet",
           "soc_sensor": "Töltöttségiszint-érzékelő",
           "soc_estimate_sensor": "Becsült töltöttségiszint-érzékelő",
           "car_state_sensor": "Az autó töltési állapotának érzékelője"
@@ -42,91 +43,26 @@
           "power_sensor": "Ennek alapján választja szét a ház fogyasztását és a töltő részét. Ha sem teljesítmény-, sem állapotérzékelő nincs megadva, az integráció csak a már bekövetkezett túlterhelésre reagál.",
           "status_sensor": "Nélküle úgy veszi, hogy mindig csatlakozik autó. Ha sem állapot-, sem teljesítményérzékelő nincs megadva, az integráció csak a már bekövetkezett túlterhelésre reagál. Az állapotait a következő lépésben választod ki.",
           "pause_switch": "Bekapcsolva a töltés engedélyezett. Nélküle a töltés nem szüneteltethető.",
+          "min_pause": "Legalább ennyi ideig tart a túlterhelés vagy a hiányzó többlet miatti szünet. Ha az előző után 2 órán belül újra szünet kell, az kétszer olyan hosszú, legfeljebb 60 perc.",
           "soc_sensor": "Az autó akkumulátorának töltöttsége százalékban.",
           "soc_estimate_sensor": "Második forrás arra az esetre, ha az első ritkán frissül.",
           "car_state_sensor": "Az autó saját jelzése arról, hogy tölt-e. Az állapotait egy későbbi lépésben választod ki."
         }
       },
-      "charger_states": {
-        "title": "A töltő állapotai",
-        "description": "Válaszd ki, mit jelentenek a(z) {sensor} állapotai. Most ezt mutatja: {current}\n\nA listában azok az állapotok vannak, amelyeket az érzékelő a sajátjaként megad, amit most mutat, és amiket az elmúlt 14 napban mutatott. Ami hiányzik, azt be is írhatod. {history_note}\n\nA csatlakoztatott állapotok közé vedd fel azt is, amit a töltő szünet alatt mutat; különben a szünet az autó kihúzásának számít.",
+      "surplus": {
+        "title": "Napelemes többlettöltés",
+        "description": "Csak akkor kell, ha az autó abból a napenergiából töltsön, amely különben a hálózatba menne. Ha nem kell, hagyd üresen az érzékelőket.",
         "data": {
-          "connected_states": "Csatlakoztatott autót jelző állapotok",
-          "charging_states": "Folyamatban lévő töltést jelző állapotok"
+          "grid_power_sensor": "Hálózati teljesítmény érzékelője",
+          "grid_export_sensor": "Visszatáplálás érzékelője",
+          "grid_inverted": "A pozitív érték visszatáplálást jelent",
+          "surplus_phases": "Ennyi fázison tölt az autó"
         },
         "data_description": {
-          "connected_states": "Minden állapot, amelyben autó van a töltőn, akár tölt, akár nem.",
-          "charging_states": "Azok az állapotok, amelyekben az autó áramot vesz fel."
-        }
-      },
-      "car_states": {
-        "title": "Az autó állapotai",
-        "description": "Válaszd ki, a(z) {sensor} mely állapotai jelentik azt, hogy az autó tölt. Most ezt mutatja: {current}\n\nAmi hiányzik, azt be is írhatod. {history_note}",
-        "data": {
-          "car_charging_states": "Az autó töltését jelző állapotok"
-        },
-        "data_description": {
-          "car_charging_states": "Azok az állapotok, amelyekben maga az autó jelzi, hogy tölt."
-        }
-      }
-    },
-    "error": {
-      "no_current_sensor": "Válassz ki legalább egy fázisáram-érzékelőt.",
-      "too_many_sensors": "Legfeljebb három érzékelőt válassz, fázisonként egyet.",
-      "min_above_max": "A minimális áram nem lehet nagyobb a maximálisnál.",
-      "states_required": "Adj meg legalább egy állapotot a kiválasztott érzékelőhöz."
-    },
-    "abort": {
-      "already_configured": "Ez a töltőáram-korlát már be van állítva.",
-      "already_in_progress": "Ennek a töltőáram-korlátnak a beállítása már folyamatban van."
-    }
-  },
-  "options": {
-    "step": {
-      "init": {
-        "title": "Töltő és fogyasztásmérő",
-        "data": {
-          "current_sensors": "Fázisáram-érzékelők",
-          "limit_entity": "Töltő áramkorlátja",
-          "phase_limit": "Fázisonkénti korlát"
-        },
-        "data_description": {
-          "current_sensors": "A ház betáplálásának minden fázisához egy érzékelő (egytől háromig).",
-          "limit_entity": "Az a number entitás, amellyel a töltő maximális árama állítható.",
-          "phase_limit": "A bármelyik fázison megengedett legnagyobb áramerősség."
-        }
-      },
-      "charger": {
-        "title": "A töltő áramtartománya",
-        "data": {
-          "charger_min": "Minimális áram",
-          "charger_max": "Maximális áram"
-        },
-        "data_description": {
-          "charger_min": "A legkisebb áramerősség, amelyet a töltő elfogad.",
-          "charger_max": "A legnagyobb áramerősség, amelyet a töltő használhat."
-        }
-      },
-      "optional": {
-        "title": "Opcionális entitások",
-        "description": "Amid nincs, azt hagyd üresen.",
-        "data": {
-          "voltage_sensors": "Fázisfeszültség-érzékelők",
-          "power_sensor": "Töltő teljesítményérzékelője",
-          "status_sensor": "Töltő állapotérzékelője",
-          "pause_switch": "Töltő szüneteltető kapcsolója",
-          "soc_sensor": "Töltöttségiszint-érzékelő",
-          "soc_estimate_sensor": "Becsült töltöttségiszint-érzékelő",
-          "car_state_sensor": "Az autó töltési állapotának érzékelője"
-        },
-        "data_description": {
-          "voltage_sensors": "Ugyanabban a sorrendben, mint az áramérzékelők. Nélkülük 230 V-tal számol.",
-          "power_sensor": "Ennek alapján választja szét a ház fogyasztását és a töltő részét. Ha sem teljesítmény-, sem állapotérzékelő nincs megadva, az integráció csak a már bekövetkezett túlterhelésre reagál.",
-          "status_sensor": "Nélküle úgy veszi, hogy mindig csatlakozik autó. Ha sem állapot-, sem teljesítményérzékelő nincs megadva, az integráció csak a már bekövetkezett túlterhelésre reagál. Az állapotait a következő lépésben választod ki.",
-          "pause_switch": "Bekapcsolva a töltés engedélyezett. Nélküle a töltés nem szüneteltethető.",
-          "soc_sensor": "Az autó akkumulátorának töltöttsége százalékban.",
-          "soc_estimate_sensor": "Második forrás arra az esetre, ha az első ritkán frissül.",
-          "car_state_sensor": "Az autó saját jelzése arról, hogy tölt-e. Az állapotait egy későbbi lépésben választod ki."
+          "grid_power_sensor": "A hálózatból felvett teljesítmény, ahogy a villanyóra látja. Ha egy érzékelő mutatja mindkét irányt, visszatápláláskor negatív.",
+          "grid_export_sensor": "Csak akkor, ha a villanyórád külön érzékelőben mutatja a visszatáplált teljesítményt.",
+          "grid_inverted": "Kapcsold be, ha a hálózati teljesítmény érzékelője visszatápláláskor pozitív. Külön visszatáplálás-érzékelővel nem használható.",
+          "surplus_phases": "6 A-es töltéshez három fázison kb. 4,1 kW kell, egy fázison kb. 1,4 kW."
         }
       },
       "charger_states": {
@@ -157,7 +93,113 @@
       "too_many_sensors": "Legfeljebb három érzékelőt válassz, fázisonként egyet.",
       "min_above_max": "A minimális áram nem lehet nagyobb a maximálisnál.",
       "states_required": "Adj meg legalább egy állapotot a kiválasztott érzékelőhöz.",
-      "already_configured": "Ez a töltőáram-korlát már be van állítva."
+      "grid_power_missing": "Válaszd ki a hálózati teljesítmény érzékelőjét is.",
+      "same_sensor": "Válassz két különböző érzékelőt, vagy hagyd ezt üresen.",
+      "inverted_with_export": "Külön visszatáplálás-érzékelővel ennek kikapcsolva kell lennie."
+    },
+    "abort": {
+      "already_configured": "Ez a töltőáram-korlát már be van állítva.",
+      "already_in_progress": "Ennek a töltőáram-korlátnak a beállítása már folyamatban van."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Töltő és fogyasztásmérő",
+        "data": {
+          "current_sensors": "Fázisáram-érzékelők",
+          "limit_entity": "Töltő áramkorlátja",
+          "phase_limit": "Fázisonkénti korlát"
+        },
+        "data_description": {
+          "current_sensors": "A ház betáplálásának minden fázisához egy érzékelő (egytől háromig).",
+          "limit_entity": "Az a number entitás, amellyel a töltő maximális árama állítható.",
+          "phase_limit": "A bármelyik fázison megengedett legnagyobb áramerősség."
+        }
+      },
+      "charger": {
+        "title": "A töltő áramtartománya",
+        "data": {
+          "charger_min": "Minimális áram",
+          "charger_max": "Maximális áram"
+        },
+        "data_description": {
+          "charger_min": "A legkisebb áramerősség, amelyet a töltő elfogad.",
+          "charger_max": "A legnagyobb áram, amelyet a töltő használhat. A fázisonkénti korlát fölé csak akkor megy, amikor a különbséget a napelem fedezi. A töltő saját kábelének és kismegszakítójának is bírnia kell, mert azokat a fázisonkénti korlát nem védi."
+        }
+      },
+      "optional": {
+        "title": "Opcionális entitások",
+        "description": "Amid nincs, azt hagyd üresen.",
+        "data": {
+          "voltage_sensors": "Fázisfeszültség-érzékelők",
+          "power_sensor": "Töltő teljesítményérzékelője",
+          "status_sensor": "Töltő állapotérzékelője",
+          "pause_switch": "Töltő szüneteltető kapcsolója",
+          "min_pause": "Legrövidebb szünet",
+          "soc_sensor": "Töltöttségiszint-érzékelő",
+          "soc_estimate_sensor": "Becsült töltöttségiszint-érzékelő",
+          "car_state_sensor": "Az autó töltési állapotának érzékelője"
+        },
+        "data_description": {
+          "voltage_sensors": "Ugyanabban a sorrendben, mint az áramérzékelők. Nélkülük 230 V-tal számol.",
+          "power_sensor": "Ennek alapján választja szét a ház fogyasztását és a töltő részét. Ha sem teljesítmény-, sem állapotérzékelő nincs megadva, az integráció csak a már bekövetkezett túlterhelésre reagál.",
+          "status_sensor": "Nélküle úgy veszi, hogy mindig csatlakozik autó. Ha sem állapot-, sem teljesítményérzékelő nincs megadva, az integráció csak a már bekövetkezett túlterhelésre reagál. Az állapotait a következő lépésben választod ki.",
+          "pause_switch": "Bekapcsolva a töltés engedélyezett. Nélküle a töltés nem szüneteltethető.",
+          "min_pause": "Legalább ennyi ideig tart a túlterhelés vagy a hiányzó többlet miatti szünet. Ha az előző után 2 órán belül újra szünet kell, az kétszer olyan hosszú, legfeljebb 60 perc.",
+          "soc_sensor": "Az autó akkumulátorának töltöttsége százalékban.",
+          "soc_estimate_sensor": "Második forrás arra az esetre, ha az első ritkán frissül.",
+          "car_state_sensor": "Az autó saját jelzése arról, hogy tölt-e. Az állapotait egy későbbi lépésben választod ki."
+        }
+      },
+      "surplus": {
+        "title": "Napelemes többlettöltés",
+        "description": "Csak akkor kell, ha az autó abból a napenergiából töltsön, amely különben a hálózatba menne. Ha nem kell, hagyd üresen az érzékelőket.",
+        "data": {
+          "grid_power_sensor": "Hálózati teljesítmény érzékelője",
+          "grid_export_sensor": "Visszatáplálás érzékelője",
+          "grid_inverted": "A pozitív érték visszatáplálást jelent",
+          "surplus_phases": "Ennyi fázison tölt az autó"
+        },
+        "data_description": {
+          "grid_power_sensor": "A hálózatból felvett teljesítmény, ahogy a villanyóra látja. Ha egy érzékelő mutatja mindkét irányt, visszatápláláskor negatív.",
+          "grid_export_sensor": "Csak akkor, ha a villanyórád külön érzékelőben mutatja a visszatáplált teljesítményt.",
+          "grid_inverted": "Kapcsold be, ha a hálózati teljesítmény érzékelője visszatápláláskor pozitív. Külön visszatáplálás-érzékelővel nem használható.",
+          "surplus_phases": "6 A-es töltéshez három fázison kb. 4,1 kW kell, egy fázison kb. 1,4 kW."
+        }
+      },
+      "charger_states": {
+        "title": "A töltő állapotai",
+        "description": "Válaszd ki, mit jelentenek a(z) {sensor} állapotai. Most ezt mutatja: {current}\n\nA listában azok az állapotok vannak, amelyeket az érzékelő a sajátjaként megad, amit most mutat, és amiket az elmúlt 14 napban mutatott. Ami hiányzik, azt be is írhatod. {history_note}\n\nA csatlakoztatott állapotok közé vedd fel azt is, amit a töltő szünet alatt mutat; különben a szünet az autó kihúzásának számít.",
+        "data": {
+          "connected_states": "Csatlakoztatott autót jelző állapotok",
+          "charging_states": "Folyamatban lévő töltést jelző állapotok"
+        },
+        "data_description": {
+          "connected_states": "Minden állapot, amelyben autó van a töltőn, akár tölt, akár nem.",
+          "charging_states": "Azok az állapotok, amelyekben az autó áramot vesz fel."
+        }
+      },
+      "car_states": {
+        "title": "Az autó állapotai",
+        "description": "Válaszd ki, a(z) {sensor} mely állapotai jelentik azt, hogy az autó tölt. Most ezt mutatja: {current}\n\nAmi hiányzik, azt be is írhatod. {history_note}",
+        "data": {
+          "car_charging_states": "Az autó töltését jelző állapotok"
+        },
+        "data_description": {
+          "car_charging_states": "Azok az állapotok, amelyekben maga az autó jelzi, hogy tölt."
+        }
+      }
+    },
+    "error": {
+      "no_current_sensor": "Válassz ki legalább egy fázisáram-érzékelőt.",
+      "too_many_sensors": "Legfeljebb három érzékelőt válassz, fázisonként egyet.",
+      "min_above_max": "A minimális áram nem lehet nagyobb a maximálisnál.",
+      "states_required": "Adj meg legalább egy állapotot a kiválasztott érzékelőhöz.",
+      "already_configured": "Ez a töltőáram-korlát már be van állítva.",
+      "grid_power_missing": "Válaszd ki a hálózati teljesítmény érzékelőjét is.",
+      "same_sensor": "Válassz két különböző érzékelőt, vagy hagyd ezt üresen.",
+      "inverted_with_export": "Külön visszatáplálás-érzékelővel ennek kikapcsolva kell lennie."
     }
   },
   "entity": {
@@ -169,6 +211,9 @@
     "number": {
       "charge_target": {
         "name": "Töltési célérték"
+      },
+      "grid_assist": {
+        "name": "Hálózati rásegítés"
       }
     },
     "sensor": {
@@ -181,6 +226,7 @@
           "waiting": "Autóra vár",
           "paused_overload": "Szünetel: túlterhelés",
           "paused_target": "Szünetel: célérték elérve",
+          "paused_surplus": "Szünetel: napra vár",
           "no_data": "Nincs adat"
         }
       },
@@ -197,6 +243,9 @@
       },
       "use_window": {
         "name": "Időablak használata"
+      },
+      "surplus_charging": {
+        "name": "Napelemes többlettöltés"
       }
     },
     "time": {

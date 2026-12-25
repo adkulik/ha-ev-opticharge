@@ -29,6 +29,11 @@ ENTITIES = {
     "status": "sensor.ev_opticharge_status",
     "overload": "binary_sensor.ev_opticharge_overload",
 }
+# Only there when surplus charging is set up.
+SURPLUS_ENTITIES = {
+    "surplus_charging": "switch.ev_opticharge_solar_surplus_charging",
+    "grid_assist": "number.ev_opticharge_grid_assistance",
+}
 
 
 @pytest.fixture
@@ -93,6 +98,7 @@ async def test_status_is_an_enum_with_all_values(home):
         "waiting",
         "paused_overload",
         "paused_target",
+        "paused_surplus",
         "no_data",
     ]
 
@@ -170,7 +176,7 @@ def test_texts_and_icons_cover_every_entity():
     english = json.loads((folder / "translations/en.json").read_text())
     icons = json.loads((folder / "icons.json").read_text())
     expected = {}
-    for key, entity_id in ENTITIES.items():
+    for key, entity_id in (ENTITIES | SURPLUS_ENTITIES).items():
         expected.setdefault(entity_id.split(".")[0], set()).add(key)
     assert english == strings
     for texts in (strings["entity"], icons["entity"]):

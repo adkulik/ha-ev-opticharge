@@ -10,11 +10,13 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import Event, HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 
 from .card import async_register_card
 from .const import DOMAIN
 from .controller import Controller, EvOptiChargeConfigEntry
+from .readings import has_surplus
 from .storage import async_load_stored, entry_store, switch_with_pause
 
 _LOGGER = logging.getLogger(__name__)
@@ -38,6 +40,8 @@ async def async_setup_entry(
         _LOGGER.warning("The dashboard card could not be set up: %r", err)
     controller = entry.runtime_data = Controller(hass, entry)
     await controller.async_start()
+    if not has_surplus(entry.options):
+        _remove_surplus_entities(hass, entry)
     try:
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except BaseException:
@@ -53,6 +57,22 @@ async def async_setup_entry(
     )
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     return True
+
+
+def _remove_surplus_entities(
+    hass: HomeAssistant, entry: EvOptiChargeConfigEntry
+) -> None:
+    """Remove the controls of surplus charging that are left from earlier."""
+    registry = er.async_get(hass)
+    for platform, key in (
+        (Platform.SWITCH, "surplus_charging"),
+        (Platform.NUMBER, "grid_assist"),
+    ):
+        entity_id = registry.async_get_entity_id(
+            platform, DOMAIN, f"{entry.entry_id}_{key}"
+        )
+        if entity_id is not None:
+            registry.async_remove(entity_id)
 
 
 async def async_unload_entry(

@@ -21,6 +21,7 @@ STATUSES = [
     "waiting",
     "paused_overload",
     "paused_target",
+    "paused_surplus",
     "no_data",
 ]
 
@@ -67,6 +68,10 @@ class Status(EvOptiChargeEntity, SensorEntity):
             "charging",
             "has_pause",
             "has_target",
+            "has_surplus",
+            "surplus_kw",
+            "surplus_needed_kw",
+            "restart_at",
             "version",
         }
     )

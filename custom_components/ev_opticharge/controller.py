@@ -68,6 +68,11 @@ def _amps(value: float | None) -> float | None:
     return None if value is None else round(value, 1)
 
 
+def _kilowatts(watts: float | None) -> float | None:
+    """Return a power in kilowatts, rounded for display."""
+    return None if watts is None else round(watts / 1000, 1)
+
+
 class Controller:
     """Applies the core's decisions and keeps what it and the user set."""
 
@@ -98,6 +103,8 @@ class Controller:
         self.enabled = True
         self.to_target = True
         self.target_soc: float = DEFAULT_TARGET_SOC
+        self.surplus = False
+        self.grid_assist: float = 0  # in kilowatts
         self.use_window = False
         self.window_start: time = DEFAULT_WINDOW_START
         self.window_end: time = DEFAULT_WINDOW_END
@@ -162,6 +169,10 @@ class Controller:
             "charging": None,
             "has_pause": settings.has_pause,
             "has_target": settings.has_pause and has_soc,
+            "has_surplus": settings.has_surplus,
+            "surplus_kw": None,
+            "surplus_needed_kw": None,
+            "restart_at": None,
             "version": self._version,
         }
         if readings is None:
@@ -185,6 +196,13 @@ class Controller:
             # Without a status sensor both are assumptions, not readings.
             "connected": readings.connected if has_status else None,
             "charging": readings.charging if has_status else None,
+            "surplus_kw": _kilowatts(self.decision.surplus_w),
+            "surplus_needed_kw": _kilowatts(self.decision.surplus_needed_w),
+            "restart_at": (
+                None
+                if self.decision.restart_at is None
+                else dt_util.utc_from_timestamp(self.decision.restart_at).isoformat()
+            ),
         }
         return view
 
@@ -210,12 +228,15 @@ class Controller:
                 self._pause_sent_at
                 if memory.paused_overload
                 or memory.paused_target
+                or memory.paused_surplus
                 or memory.pause_request is True
                 else None
             ),
             enabled=self.enabled,
             to_target=self.to_target,
             target_soc=self.target_soc,
+            surplus=self.surplus,
+            grid_assist_w=self.grid_assist * 1000,
         )
         self.decision, self._memory = step(self._settings, readings, self._memory)
         self._apply(self.decision)
@@ -254,6 +275,8 @@ class Controller:
             "enabled": self.enabled,
             "to_target": self.to_target,
             "target_soc": self.target_soc,
+            "surplus": self.surplus,
+            "grid_assist": self.grid_assist,
             "use_window": self.use_window,
             "window_start": self.window_start.isoformat(),
             "window_end": self.window_end.isoformat(),

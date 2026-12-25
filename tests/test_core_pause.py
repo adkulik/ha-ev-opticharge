@@ -9,7 +9,7 @@ from custom_components.ev_opticharge.core import Memory, Settings, step
 from custom_components.ev_opticharge.storage import restore_memory
 from tests.helpers import at, events, limits, run
 
-SETTINGS = Settings(has_pause=True)
+SETTINGS = Settings(has_pause=True, min_pause=180)
 OVER = (19, 3, 3)
 FREE = (10, 3, 3)  # exactly the room the charger needs at its minimum
 

@@ -17,6 +17,7 @@ from .const import (
     CONF_PAUSE_SWITCH,
     CONF_STATUS_SENSOR,
     DOMAIN,
+    MAX_GRID_ASSIST,
     MAX_TARGET_SOC,
     MIN_TARGET_SOC,
 )
@@ -35,6 +36,10 @@ CONTINUOUS_TIMERS = (
     "allowed_at",
     "wanted",
     "wanted_since",
+    "surplus_w",
+    "surplus_at",
+    "enough_since",
+    "short_since",
 )
 # Changes of these alone are not worth writing.
 UNSAVED_MEMORY = {*CONTINUOUS_TIMERS, "allowed_for"}
@@ -44,6 +49,10 @@ MEMORY_OF_ENTITY = {
         "paused_overload",
         "paused_overload_at",
         "paused_target",
+        "paused_surplus",
+        "pause_started_at",
+        "pause_ended_at",
+        "pause_length",
         "pause_request",
         "pause_request_at",
         "pause_request_opposed",
@@ -101,6 +110,7 @@ def switch_with_pause(stored: dict[str, Any], options: Mapping[str, Any]) -> str
     if not (
         memory.get("paused_overload") is True
         or memory.get("paused_target") is True
+        or memory.get("paused_surplus") is True
         or isinstance(memory.get("pause_request"), bool)
     ):
         return None
@@ -153,6 +163,10 @@ def restore_memory(
         memory = replace(memory, set_at=now)
     if memory.paused_overload and memory.paused_overload_at is None:
         memory = replace(memory, paused_overload_at=now)
+    held = memory.paused_overload or memory.paused_surplus
+    if held and memory.pause_started_at is None:
+        # Not stored before 0.4.0.
+        memory = replace(memory, pause_started_at=memory.paused_overload_at or now)
     if memory.pause_request is not None and memory.pause_request_at is None:
         memory = replace(memory, pause_request_at=now)
     return memory
@@ -170,12 +184,15 @@ def restore_values(data: dict[str, Any]) -> dict[str, Any]:
     """Return the stored values of the controller that can be used."""
     values = {
         name: data[name]
-        for name in ("enabled", "to_target", "use_window", "by_window")
+        for name in ("enabled", "to_target", "surplus", "use_window", "by_window")
         if isinstance(data.get(name), bool)
     }
     target_soc = data.get("target_soc")
     if _fits(target_soc, float) and MIN_TARGET_SOC <= target_soc <= MAX_TARGET_SOC:
         values["target_soc"] = target_soc
+    grid_assist = data.get("grid_assist")
+    if _fits(grid_assist, float) and 0 <= grid_assist <= MAX_GRID_ASSIST:
+        values["grid_assist"] = grid_assist
     for name in ("window_start", "window_end"):
         if (parsed := _parse_time(data.get(name))) is not None:
             values[name] = parsed

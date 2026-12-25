@@ -12,6 +12,7 @@ export const STRINGS = {
     status_waiting: "Waiting for a car",
     status_paused_overload: "Paused: overload",
     status_paused_target: "Target reached",
+    status_paused_surplus: "Waiting for sun",
     status_no_data: "No meter data",
     status_other: "Unknown state",
     charging: "Charging",
@@ -26,6 +27,10 @@ export const STRINGS = {
     paused_overload: "Paused: the house alone leaves no room for charging.",
     paused_target: "Paused: {target} % reached.",
     paused_target_plain: "Paused: target reached.",
+    paused_surplus: "Waiting for sun: {surplus} kW surplus, {needed} kW needed.",
+    paused_surplus_assist: "Waiting for sun: {surplus} kW surplus, {needed} kW needed, {assist} kW may come from the grid.",
+    paused_surplus_plain: "Waiting for sun. The surplus is not known right now.",
+    restart: " Earliest restart: {time}.",
     no_data: "No meter data, the charger is at its minimum ({min} A).",
     no_data_plain: "No meter data, the charger is at its minimum.",
     off: "Off. The charger stays at its minimum ({min} A).",
@@ -37,6 +42,9 @@ export const STRINGS = {
     target_chip: "Target: {target} %",
     target_chip_plain: "Charge to target",
     time_window: "Time window",
+    surplus_charging: "Solar surplus",
+    assist: "From grid",
+    assist_label: "Most the grid may add to reach the charger's minimum",
     settings: "Settings",
     target: "Target",
     window: "Window",
@@ -58,6 +66,7 @@ export const STRINGS = {
     status_waiting: "Autóra vár",
     status_paused_overload: "Szünetel: túlterhelés",
     status_paused_target: "Cél elérve",
+    status_paused_surplus: "Napra vár",
     status_no_data: "Nincs mérőadat",
     status_other: "Ismeretlen állapot",
     charging: "Tölt",
@@ -72,6 +81,10 @@ export const STRINGS = {
     paused_overload: "Szünetel: a ház fogyasztása mellett nem marad hely a töltésnek.",
     paused_target: "Szünetel: elérte a {target} %-ot.",
     paused_target_plain: "Szünetel: elérte a célt.",
+    paused_surplus: "Napra vár: {surplus} kW a többlet, {needed} kW kell.",
+    paused_surplus_assist: "Napra vár: {surplus} kW a többlet, {needed} kW kell, ebből {assist} kW jöhet a hálózatból.",
+    paused_surplus_plain: "Napra vár. A többlet most nem ismert.",
+    restart: " Legkorábbi újraindulás: {time}.",
     no_data: "Nincs mérőadat, a töltő a legkisebb áramon áll ({min} A).",
     no_data_plain: "Nincs mérőadat, a töltő a legkisebb áramon áll.",
     off: "Kikapcsolva. A töltő a legkisebb áramon áll ({min} A).",
@@ -83,6 +96,9 @@ export const STRINGS = {
     target_chip: "Cél: {target} %",
     target_chip_plain: "Töltés a célig",
     time_window: "Időablak",
+    surplus_charging: "Napelemes többlet",
+    assist: "Hálózatból",
+    assist_label: "Legfeljebb ennyit adhat a hálózat a töltő legkisebb áramához",
     settings: "Beállítások",
     target: "Célérték",
     window: "Időablak",
@@ -144,6 +160,7 @@ export function railGeometry(phase, phaseLimit) {
 const TONES = {
   monitoring: "ok",
   paused_target: "ok",
+  paused_surplus: "off",
   reducing: "warn",
   waiting: "off",
   paused_overload: "bad",
@@ -158,6 +175,34 @@ export function statusTone(status) {
 // One sentence on what is happening and why. Parts whose values are missing
 // are left out.
 
+// The time of the earliest restart, empty once it is not ahead any more.
+export function restartNote(view, t, language, now = Date.now()) {
+  const at = Date.parse(view?.restart_at ?? "");
+  if (!Number.isFinite(at) || at <= now) {
+    return "";
+  }
+  const options = { hour: "2-digit", minute: "2-digit" };
+  let time;
+  try {
+    time = new Date(at).toLocaleTimeString(language, options);
+  } catch {
+    time = new Date(at).toLocaleTimeString(undefined, options);
+  }
+  return fill(t.restart, { time });
+}
+
+function surplusSentence(view, settings, t) {
+  if (!isNumber(view.surplus_kw) || !isNumber(view.surplus_needed_kw)) {
+    return t.paused_surplus_plain;
+  }
+  const assist = settings?.assist;
+  return fill(isNumber(assist) && assist > 0 ? t.paused_surplus_assist : t.paused_surplus, {
+    surplus: show(Math.max(view.surplus_kw, 0)),
+    needed: show(view.surplus_needed_kw),
+    assist: isNumber(assist) ? show(assist) : "",
+  });
+}
+
 export function sentence(view, settings, t) {
   const status = view?.status;
   const min = view?.charger_min;
@@ -170,6 +215,9 @@ export function sentence(view, settings, t) {
   }
   if (status === "paused_overload") {
     return t.paused_overload;
+  }
+  if (status === "paused_surplus") {
+    return surplusSentence(view, settings, t);
   }
   if (status === "paused_target") {
     return isNumber(target)
@@ -233,6 +281,8 @@ const KEYS = [
   "use_window",
   "window_start",
   "window_end",
+  "surplus_charging",
+  "grid_assist",
 ];
 
 function ownEntries(hass) {
@@ -353,7 +403,7 @@ const STYLE = `
 .chip:focus-visible, .more:focus-visible, input:focus-visible { outline: 2px solid var(--oc-chg); outline-offset: 2px; }
 .settings { display: flex; flex-direction: column; gap: 12px; font-size: 14px; }
 .row { display: grid; align-items: center; column-gap: 10px; }
-.row.target { grid-template-columns: 84px minmax(0, 1fr) 48px; }
+.row.slider { grid-template-columns: 84px minmax(0, 1fr) 48px; }
 .row.window { grid-template-columns: 84px minmax(0, 1fr) auto minmax(0, 1fr); }
 .row label, .row .label, .row .and { color: var(--oc-soft); }
 .row .value { text-align: right; }
@@ -386,6 +436,7 @@ const SKELETON = `
     <div class="chips">
       <button type="button" class="chip" data-key="dynamic_limit"></button>
       <button type="button" class="chip" data-key="charge_to_target"></button>
+      <button type="button" class="chip" data-key="surplus_charging"></button>
       <button type="button" class="chip" data-key="use_window"></button>
     </div>
     <button type="button" class="more" aria-expanded="false">
@@ -393,9 +444,14 @@ const SKELETON = `
       <span class="t-settings"></span>
     </button>
     <div class="settings" hidden>
-      <div class="row target">
+      <div class="row slider target">
         <label for="oc-target" class="t-target"></label>
         <input id="oc-target" type="range">
+        <span class="value"></span>
+      </div>
+      <div class="row slider assist">
+        <label for="oc-assist" class="t-assist"></label>
+        <input id="oc-assist" type="range">
         <span class="value"></span>
       </div>
       <div class="row window">
@@ -497,9 +553,10 @@ class EvOptiChargeCard extends HTMLElement {
       chips: $(".chips"),
       more: $(".more"),
       settings: $(".settings"),
-      targetRow: $(".row.target"),
-      target: $("#oc-target"),
-      targetValue: $(".row.target .value"),
+      sliders: {
+        charge_target: { row: $(".row.target"), unit: "%" },
+        grid_assist: { row: $(".row.assist"), unit: "kW" },
+      },
       windowRow: $(".row.window"),
       windowHint: $(".window-hint"),
     };
@@ -511,28 +568,9 @@ class EvOptiChargeCard extends HTMLElement {
       writeOpen(this._open);
       this._draw();
     });
-    this._el.target.addEventListener("input", () => {
-      this._dragging = true;
-      this._el.targetValue.textContent = `${this._el.target.value} %`;
-    });
-    // No change event follows a drag that ends where it began.
-    for (const type of ["pointerup", "pointercancel", "blur", "keyup"]) {
-      this._el.target.addEventListener(type, () => {
-        // After a change event, if one comes, has taken the new value.
-        setTimeout(() => {
-          if (this._dragging) {
-            this._dragging = false;
-            this._draw();
-          }
-        }, 100);
-      });
+    for (const [key, slider] of Object.entries(this._el.sliders)) {
+      this._buildSlider(key, slider);
     }
-    this._el.target.addEventListener("change", () => {
-      this._dragging = false;
-      this._send("charge_target", "number", "set_value", Number(this._el.target.value), {
-        value: Number(this._el.target.value),
-      });
-    });
     for (const input of root.querySelectorAll('input[type="time"]')) {
       input.addEventListener("change", () => {
         if (input.value) {
@@ -543,6 +581,32 @@ class EvOptiChargeCard extends HTMLElement {
       });
     }
     this._built = true;
+  }
+
+  _buildSlider(key, slider) {
+    slider.input = slider.row.querySelector("input");
+    slider.value = slider.row.querySelector(".value");
+    slider.input.addEventListener("input", () => {
+      slider.dragging = true;
+      slider.value.textContent = `${show(Number(slider.input.value))} ${slider.unit}`;
+    });
+    // No change event follows a drag that ends where it began.
+    for (const type of ["pointerup", "pointercancel", "blur", "keyup"]) {
+      slider.input.addEventListener(type, () => {
+        // After a change event, if one comes, has taken the new value.
+        setTimeout(() => {
+          if (slider.dragging) {
+            slider.dragging = false;
+            this._draw();
+          }
+        }, 100);
+      });
+    }
+    slider.input.addEventListener("change", () => {
+      slider.dragging = false;
+      const value = Number(slider.input.value);
+      this._send(key, "number", "set_value", value, { value });
+    });
   }
 
   // The value to show for an entity: what the user just set, until the state
@@ -611,6 +675,8 @@ class EvOptiChargeCard extends HTMLElement {
     this.shadowRoot.querySelector(".t-charger").textContent = t.charger;
     this.shadowRoot.querySelector(".t-settings").textContent = t.settings;
     this.shadowRoot.querySelector(".t-target").textContent = t.target;
+    this.shadowRoot.querySelector(".t-assist").textContent = t.assist;
+    this._el.sliders.grid_assist.input.setAttribute("aria-label", t.assist_label);
     this.shadowRoot.querySelector(".t-window").textContent = t.window;
     this.shadowRoot.querySelector(".row.window .and").textContent = t.window_and;
 
@@ -645,13 +711,17 @@ class EvOptiChargeCard extends HTMLElement {
       el.pill.textContent = label ?? fallback;
       el.pill.className = `pill ${known ? statusTone(statusObj.state) : "off"}`;
     }
-    const text = known ? sentence(view, { target, toTarget }, t) : "";
+    const assistShown = this._shown("grid_assist", Number);
+    const assist = isNumber(assistShown) ? assistShown : null;
+    const text = known
+      ? sentence(view, { target, toTarget, assist }, t) + restartNote(view, t, hass.language)
+      : "";
     el.sentence.hidden = text === "";
     el.sentence.textContent = text;
 
     this._drawRails(view, t);
     this._drawChips(view, target, t);
-    this._drawSettings(view, target, t);
+    this._drawSettings(view, { charge_target: target, grid_assist: assist }, t);
   }
 
   _drawRails(view, t) {
@@ -689,6 +759,7 @@ class EvOptiChargeCard extends HTMLElement {
       dynamic_limit: t.dynamic_limit,
       charge_to_target:
         target === null ? t.target_chip_plain : fill(t.target_chip, { target: show(target) }),
+      surplus_charging: t.surplus_charging,
       use_window: t.time_window,
     };
     let visible = 0;
@@ -709,25 +780,30 @@ class EvOptiChargeCard extends HTMLElement {
     this._el.chips.hidden = visible === 0;
   }
 
-  _drawSettings(view, target, t) {
+  _drawSettings(view, values, t) {
     const el = this._el;
     const ids = this._ids;
     const hasTarget = Boolean(ids.charge_target) && view.has_target === true;
     const hasWindow = Boolean(ids.window_start) && Boolean(ids.window_end);
-    el.more.hidden = !hasTarget && !hasWindow;
+    const shown = { charge_target: hasTarget, grid_assist: Boolean(ids.grid_assist) };
+    el.more.hidden = !hasTarget && !shown.grid_assist && !hasWindow;
     el.more.setAttribute("aria-expanded", this._open ? "true" : "false");
     el.settings.hidden = el.more.hidden || !this._open;
 
-    el.targetRow.hidden = !hasTarget;
-    if (hasTarget) {
-      const attributes = this._hass.states?.[ids.charge_target]?.attributes ?? {};
-      el.target.min = attributes.min ?? 50;
-      el.target.max = attributes.max ?? 100;
-      el.target.step = attributes.step ?? 5;
-      el.target.disabled = target === null;
-      if (!this._dragging && target !== null) {
-        el.target.value = String(target);
-        el.targetValue.textContent = `${show(target)} %`;
+    for (const [key, slider] of Object.entries(el.sliders)) {
+      slider.row.hidden = !shown[key];
+      if (!shown[key]) {
+        continue;
+      }
+      const attributes = this._hass.states?.[ids[key]]?.attributes ?? {};
+      slider.input.min = attributes.min ?? 0;
+      slider.input.max = attributes.max ?? 100;
+      slider.input.step = attributes.step ?? 1;
+      const value = values[key];
+      slider.input.disabled = value === null;
+      if (!slider.dragging && value !== null) {
+        slider.input.value = String(value);
+        slider.value.textContent = `${show(value)} ${slider.unit}`;
       }
     }
 

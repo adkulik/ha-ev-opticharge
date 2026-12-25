@@ -22,7 +22,7 @@
         },
         "data_description": {
           "charger_min": "The lowest current the charger accepts.",
-          "charger_max": "The highest current the charger may use."
+          "charger_max": "The highest current the charger may use. Above the phase limit it is only used while solar power covers the difference. The charger's own cable and breaker must be rated for it, as the phase limit does not protect them."
         }
       },
       "optional": {
@@ -33,6 +33,7 @@
           "power_sensor": "Charger power sensor",
           "status_sensor": "Charger status sensor",
           "pause_switch": "Charger pause switch",
+          "min_pause": "Minimum pause",
           "soc_sensor": "State of charge sensor",
           "soc_estimate_sensor": "Estimated state of charge sensor",
           "car_state_sensor": "Car charging state sensor"
@@ -42,91 +43,26 @@
           "power_sensor": "Used to tell the house load apart from the charger's share. With neither a power sensor nor a status sensor, the integration only reacts after an overload has happened.",
           "status_sensor": "Without it a car is assumed to be connected. With neither a status sensor nor a power sensor, the integration only reacts after an overload has happened. Its states are chosen in the next step.",
           "pause_switch": "On means charging is allowed. Without it charging cannot be paused.",
+          "min_pause": "How long a pause for an overload or a missing surplus lasts at least. A pause within 2 hours of the last one lasts twice as long, up to 60 minutes.",
           "soc_sensor": "The car's battery level in percent.",
           "soc_estimate_sensor": "A second source for when the first one updates rarely.",
           "car_state_sensor": "The car's own view of whether it is charging. Its states are chosen in a later step."
         }
       },
-      "charger_states": {
-        "title": "The charger's states",
-        "description": "Choose what the states of {sensor} mean. Right now it shows: {current}\n\nThe list holds the states the sensor says it has, the one it shows now and those it showed in the last 14 days. A state that is missing can be typed in. {history_note}\n\nInclude the state the charger shows while paused among the connected states; otherwise a pause reads as unplugging.",
+      "surplus": {
+        "title": "Solar surplus charging",
+        "description": "Only needed if the car should charge from solar power that would otherwise be exported. Leave the sensors empty to skip it.",
         "data": {
-          "connected_states": "States meaning a car is connected",
-          "charging_states": "States meaning the charger is charging"
+          "grid_power_sensor": "Grid power sensor",
+          "grid_export_sensor": "Export power sensor",
+          "grid_inverted": "Positive means export",
+          "surplus_phases": "Phases the car charges on"
         },
         "data_description": {
-          "connected_states": "Every state in which a car is plugged in, whether it charges or not.",
-          "charging_states": "The states in which the car draws current."
-        }
-      },
-      "car_states": {
-        "title": "The car's states",
-        "description": "Choose which states of {sensor} mean that the car is charging. Right now it shows: {current}\n\nA state that is missing can be typed in. {history_note}",
-        "data": {
-          "car_charging_states": "States meaning the car is charging"
-        },
-        "data_description": {
-          "car_charging_states": "The states in which the car itself says it is charging."
-        }
-      }
-    },
-    "error": {
-      "no_current_sensor": "Select at least one phase current sensor.",
-      "too_many_sensors": "Select at most three sensors, one per phase.",
-      "min_above_max": "The minimum current cannot be higher than the maximum.",
-      "states_required": "Enter at least one state for the selected sensor."
-    },
-    "abort": {
-      "already_configured": "This charger current limit is already set up.",
-      "already_in_progress": "This charger current limit is being set up already."
-    }
-  },
-  "options": {
-    "step": {
-      "init": {
-        "title": "Charger and meter",
-        "data": {
-          "current_sensors": "Phase current sensors",
-          "limit_entity": "Charger current limit",
-          "phase_limit": "Phase limit"
-        },
-        "data_description": {
-          "current_sensors": "One sensor per phase of the house connection, one to three.",
-          "limit_entity": "The number entity that sets the charger's maximum current.",
-          "phase_limit": "The highest current allowed on any phase."
-        }
-      },
-      "charger": {
-        "title": "Charger current range",
-        "data": {
-          "charger_min": "Minimum current",
-          "charger_max": "Maximum current"
-        },
-        "data_description": {
-          "charger_min": "The lowest current the charger accepts.",
-          "charger_max": "The highest current the charger may use."
-        }
-      },
-      "optional": {
-        "title": "Optional entities",
-        "description": "Leave empty what you do not have.",
-        "data": {
-          "voltage_sensors": "Phase voltage sensors",
-          "power_sensor": "Charger power sensor",
-          "status_sensor": "Charger status sensor",
-          "pause_switch": "Charger pause switch",
-          "soc_sensor": "State of charge sensor",
-          "soc_estimate_sensor": "Estimated state of charge sensor",
-          "car_state_sensor": "Car charging state sensor"
-        },
-        "data_description": {
-          "voltage_sensors": "In the same order as the current sensors. Without them 230 V is assumed.",
-          "power_sensor": "Used to tell the house load apart from the charger's share. With neither a power sensor nor a status sensor, the integration only reacts after an overload has happened.",
-          "status_sensor": "Without it a car is assumed to be connected. With neither a status sensor nor a power sensor, the integration only reacts after an overload has happened. Its states are chosen in the next step.",
-          "pause_switch": "On means charging is allowed. Without it charging cannot be paused.",
-          "soc_sensor": "The car's battery level in percent.",
-          "soc_estimate_sensor": "A second source for when the first one updates rarely.",
-          "car_state_sensor": "The car's own view of whether it is charging. Its states are chosen in a later step."
+          "grid_power_sensor": "The power taken from the grid, as the electricity meter sees it. Negative while exporting, if one sensor shows both.",
+          "grid_export_sensor": "Only if your meter shows the exported power in a sensor of its own.",
+          "grid_inverted": "Turn on if the grid power sensor is positive while exporting. Not for a separate export sensor.",
+          "surplus_phases": "Three phases need about 4.1 kW to charge at 6 A, one phase about 1.4 kW."
         }
       },
       "charger_states": {
@@ -157,7 +93,113 @@
       "too_many_sensors": "Select at most three sensors, one per phase.",
       "min_above_max": "The minimum current cannot be higher than the maximum.",
       "states_required": "Enter at least one state for the selected sensor.",
-      "already_configured": "This charger current limit is already set up."
+      "grid_power_missing": "Select the grid power sensor too.",
+      "same_sensor": "Select two different sensors, or leave this one empty.",
+      "inverted_with_export": "With an export sensor this has to be off."
+    },
+    "abort": {
+      "already_configured": "This charger current limit is already set up.",
+      "already_in_progress": "This charger current limit is being set up already."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Charger and meter",
+        "data": {
+          "current_sensors": "Phase current sensors",
+          "limit_entity": "Charger current limit",
+          "phase_limit": "Phase limit"
+        },
+        "data_description": {
+          "current_sensors": "One sensor per phase of the house connection, one to three.",
+          "limit_entity": "The number entity that sets the charger's maximum current.",
+          "phase_limit": "The highest current allowed on any phase."
+        }
+      },
+      "charger": {
+        "title": "Charger current range",
+        "data": {
+          "charger_min": "Minimum current",
+          "charger_max": "Maximum current"
+        },
+        "data_description": {
+          "charger_min": "The lowest current the charger accepts.",
+          "charger_max": "The highest current the charger may use. Above the phase limit it is only used while solar power covers the difference. The charger's own cable and breaker must be rated for it, as the phase limit does not protect them."
+        }
+      },
+      "optional": {
+        "title": "Optional entities",
+        "description": "Leave empty what you do not have.",
+        "data": {
+          "voltage_sensors": "Phase voltage sensors",
+          "power_sensor": "Charger power sensor",
+          "status_sensor": "Charger status sensor",
+          "pause_switch": "Charger pause switch",
+          "min_pause": "Minimum pause",
+          "soc_sensor": "State of charge sensor",
+          "soc_estimate_sensor": "Estimated state of charge sensor",
+          "car_state_sensor": "Car charging state sensor"
+        },
+        "data_description": {
+          "voltage_sensors": "In the same order as the current sensors. Without them 230 V is assumed.",
+          "power_sensor": "Used to tell the house load apart from the charger's share. With neither a power sensor nor a status sensor, the integration only reacts after an overload has happened.",
+          "status_sensor": "Without it a car is assumed to be connected. With neither a status sensor nor a power sensor, the integration only reacts after an overload has happened. Its states are chosen in the next step.",
+          "pause_switch": "On means charging is allowed. Without it charging cannot be paused.",
+          "min_pause": "How long a pause for an overload or a missing surplus lasts at least. A pause within 2 hours of the last one lasts twice as long, up to 60 minutes.",
+          "soc_sensor": "The car's battery level in percent.",
+          "soc_estimate_sensor": "A second source for when the first one updates rarely.",
+          "car_state_sensor": "The car's own view of whether it is charging. Its states are chosen in a later step."
+        }
+      },
+      "surplus": {
+        "title": "Solar surplus charging",
+        "description": "Only needed if the car should charge from solar power that would otherwise be exported. Leave the sensors empty to skip it.",
+        "data": {
+          "grid_power_sensor": "Grid power sensor",
+          "grid_export_sensor": "Export power sensor",
+          "grid_inverted": "Positive means export",
+          "surplus_phases": "Phases the car charges on"
+        },
+        "data_description": {
+          "grid_power_sensor": "The power taken from the grid, as the electricity meter sees it. Negative while exporting, if one sensor shows both.",
+          "grid_export_sensor": "Only if your meter shows the exported power in a sensor of its own.",
+          "grid_inverted": "Turn on if the grid power sensor is positive while exporting. Not for a separate export sensor.",
+          "surplus_phases": "Three phases need about 4.1 kW to charge at 6 A, one phase about 1.4 kW."
+        }
+      },
+      "charger_states": {
+        "title": "The charger's states",
+        "description": "Choose what the states of {sensor} mean. Right now it shows: {current}\n\nThe list holds the states the sensor says it has, the one it shows now and those it showed in the last 14 days. A state that is missing can be typed in. {history_note}\n\nInclude the state the charger shows while paused among the connected states; otherwise a pause reads as unplugging.",
+        "data": {
+          "connected_states": "States meaning a car is connected",
+          "charging_states": "States meaning the charger is charging"
+        },
+        "data_description": {
+          "connected_states": "Every state in which a car is plugged in, whether it charges or not.",
+          "charging_states": "The states in which the car draws current."
+        }
+      },
+      "car_states": {
+        "title": "The car's states",
+        "description": "Choose which states of {sensor} mean that the car is charging. Right now it shows: {current}\n\nA state that is missing can be typed in. {history_note}",
+        "data": {
+          "car_charging_states": "States meaning the car is charging"
+        },
+        "data_description": {
+          "car_charging_states": "The states in which the car itself says it is charging."
+        }
+      }
+    },
+    "error": {
+      "no_current_sensor": "Select at least one phase current sensor.",
+      "too_many_sensors": "Select at most three sensors, one per phase.",
+      "min_above_max": "The minimum current cannot be higher than the maximum.",
+      "states_required": "Enter at least one state for the selected sensor.",
+      "already_configured": "This charger current limit is already set up.",
+      "grid_power_missing": "Select the grid power sensor too.",
+      "same_sensor": "Select two different sensors, or leave this one empty.",
+      "inverted_with_export": "With an export sensor this has to be off."
     }
   },
   "entity": {
@@ -169,6 +211,9 @@
     "number": {
       "charge_target": {
         "name": "Charge target"
+      },
+      "grid_assist": {
+        "name": "Grid assistance"
       }
     },
     "sensor": {
@@ -181,6 +226,7 @@
           "waiting": "Waiting for a car",
           "paused_overload": "Paused: overload",
           "paused_target": "Paused: target reached",
+          "paused_surplus": "Paused: waiting for sun",
           "no_data": "No data"
         }
       },
@@ -197,6 +243,9 @@
       },
       "use_window": {
         "name": "Use time window"
+      },
+      "surplus_charging": {
+        "name": "Solar surplus charging"
       }
     },
     "time": {

@@ -50,3 +50,27 @@ jobs:
         with:
           node-version: "22"
       - run: node --test "tests/js/*.test.mjs"
+
+  release:
+    # A new version number in the manifest becomes a release, but only when everything above is fine.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [hassfest, hacs, tests, card]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .version custom_components/ev_opticharge/manifest.json)
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "v$version is out already"
+            exit 0
+          fi
+          awk -v v="## $version" '$0 == v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "CHANGELOG.md says nothing about $version"; exit 1; }
+          # HACS installs from this file (zip_release in hacs.json), and GitHub counts its downloads. It is attached as the
+          # release is made, so that there is never a release without it.
+          (cd custom_components/ev_opticharge && zip -r "$GITHUB_WORKSPACE/ev_opticharge.zip" . -x '*__pycache__*' -x '*.pyc')
+          gh release create "v$version" ev_opticharge.zip --target "$GITHUB_SHA" --title "v$version" --notes-file notes.md

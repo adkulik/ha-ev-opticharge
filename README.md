@@ -148,7 +148,7 @@ next one. Equal start and end times make an empty window.
 The repository is added to the Marketplace as a custom repository. This button opens it in your
 Marketplace (or HACS) and offers to add it:
 
-[![Open your Home Assistant instance and open EV OptiCharge in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=adkulik&repository=ha-ev-opticharge&category=integration)
+[![Open your Home Assistant instance and open EV OptiCharge in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=adkulik&repository=ha-ev-opticharge&category=integration)
 
 Or add it by hand:
 

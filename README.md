@@ -1,4 +1,12 @@
+<p align="center"><img src="https://raw.githubusercontent.com/adkulik/ha-ev-opticharge/main/custom_components/ev_opticharge/brand/icon.png" alt="EV OptiCharge logo" width="128"></p>
+
 # EV OptiCharge
+
+[![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=adkulik&repository=ha-ev-opticharge&category=integration)
+[![GitHub release](https://img.shields.io/github/v/release/adkulik/ha-ev-opticharge)](https://github.com/adkulik/ha-ev-opticharge/releases)
+[![License](https://img.shields.io/github/license/adkulik/ha-ev-opticharge)](LICENSE)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-adkulik-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/adkulik)
+[![GitHub Sponsors](https://img.shields.io/badge/GitHub%20Sponsors-adkulik-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/adkulik)
 
 A Home Assistant custom integration that lowers an EV charger's current when
 your house connection gets close to its limit, pauses charging when an overload
@@ -397,10 +405,12 @@ mode: queued
 - No forecasts, no tariffs and no switching between one and three phases.
 - It does not control a home battery.
 
-## Support the project
+## Support
 
-- [GitHub Sponsors](https://github.com/sponsors/adkulik)
-- [Buy Me a Coffee](https://buymeacoffee.com/adkulik)
+This integration is free and will stay free. If you find it useful, you can support further development:
+
+<a href="https://buymeacoffee.com/adkulik"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="50"></a>
+<a href="https://github.com/sponsors/adkulik"><img src="https://raw.githubusercontent.com/adkulik/ha-ev-opticharge/main/images/github-sponsors-button.png" alt="Sponsor on GitHub" height="50"></a>
 
 ## Licence
 

@@ -145,7 +145,12 @@ next one. Equal start and end times make an empty window.
 
 ## Installation
 
-The repository is added to the Marketplace as a custom repository.
+The repository is added to the Marketplace as a custom repository. This button opens it in your
+Marketplace (or HACS) and offers to add it:
+
+[![Open your Home Assistant instance and open EV OptiCharge in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=adkulik&repository=ha-ev-opticharge&category=integration)
+
+Or add it by hand:
 
 **Home Assistant 2026.11 or newer**
 
@@ -163,7 +168,9 @@ The repository is added to the Marketplace as a custom repository.
 3. Download EV OptiCharge and restart Home Assistant.
 
 Then go to **Settings** > **Devices & services** > **Add integration** and choose
-**EV OptiCharge**.
+**EV OptiCharge**, or use this button:
+
+[![Open your Home Assistant instance and start setting up EV OptiCharge.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=ev_opticharge)
 
 ## Configuration
 

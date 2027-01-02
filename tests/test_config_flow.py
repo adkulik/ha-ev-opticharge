@@ -24,6 +24,7 @@ from custom_components.ev_opticharge.const import (
     CONF_GRID_POWER_SENSOR,
     CONF_LIMIT_ENTITY,
     CONF_MIN_PAUSE,
+    CONF_OFFLINE_STATES,
     CONF_PAUSE_SWITCH,
     CONF_PHASE_LIMIT,
     CONF_POWER_SENSOR,
@@ -604,3 +605,30 @@ async def test_recorded_states_are_offered_without_a_note(hass):
         "paused",
     }
     assert result["description_placeholders"]["history_note"] == ""
+
+
+async def test_offline_states_are_optional_and_saved(hass):
+    hass.states.async_set(STATUS, "ready")
+    result = await to_optional(hass)
+    result = await submit(hass, result, {CONF_STATUS_SENSOR: STATUS})
+    chosen = {
+        CONF_CONNECTED_STATES: ["connected"],
+        CONF_CHARGING_STATES: ["charging"],
+        CONF_OFFLINE_STATES: ["Disconnected"],
+    }
+    result = await submit(hass, result, chosen)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"][CONF_OFFLINE_STATES] == ["Disconnected"]
+
+
+async def test_an_offline_state_cannot_mean_connected_too(hass):
+    hass.states.async_set(STATUS, "ready")
+    result = await to_optional(hass)
+    result = await submit(hass, result, {CONF_STATUS_SENSOR: STATUS})
+    chosen = {
+        CONF_CONNECTED_STATES: ["connected"],
+        CONF_CHARGING_STATES: ["charging"],
+        CONF_OFFLINE_STATES: ["connected"],
+    }
+    result = await submit(hass, result, chosen)
+    assert result["errors"] == {CONF_OFFLINE_STATES: "states_overlap"}

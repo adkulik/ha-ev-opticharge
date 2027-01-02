@@ -35,6 +35,7 @@ from .const import (
     CONF_GRID_POWER_SENSOR,
     CONF_LIMIT_ENTITY,
     CONF_MIN_PAUSE,
+    CONF_OFFLINE_STATES,
     CONF_PAUSE_SWITCH,
     CONF_PHASE_LIMIT,
     CONF_POWER_SENSOR,
@@ -173,6 +174,7 @@ class SourceReader:
             power_at=None if power_w is None else power.last_reported.timestamp(),
             connected=connected,
             charging=charging,
+            offline=self._read_offline(),
             allowed=allowed,
             soc=_number(self._state(CONF_SOC_SENSOR)),
             soc_estimate=_number(self._state(CONF_SOC_ESTIMATE_SENSOR)),
@@ -239,7 +241,8 @@ class SourceReader:
             return True, allowed is not False
 
         status = self._known(CONF_STATUS_SENSOR)
-        if status is not None:
+        # An offline state says nothing about the car, so the last one is kept.
+        if status is not None and not self._says_offline(status):
             charging = status in self._options.get(CONF_CHARGING_STATES, ())
             connected = (
                 charging
@@ -268,6 +271,22 @@ class SourceReader:
             current is not None and current > self._phase_limit for current in currents
         )
         return True, overload
+
+    def _says_offline(self, status: str | None) -> bool:
+        """Return whether a charger state means that it cannot be reached."""
+        return status in self._options.get(CONF_OFFLINE_STATES, ())
+
+    def _read_offline(self) -> bool:
+        """Return whether the charger cannot be reached right now.
+
+        A status that is known decides: the limit entity of some chargers is
+        unavailable just because no car is connected.
+        """
+        status = self._known(CONF_STATUS_SENSOR)
+        if status is not None:
+            return self._says_offline(status)
+        limit = self._state(CONF_LIMIT_ENTITY)
+        return limit is None or limit.state == STATE_UNAVAILABLE
 
     def _read_allowed(self) -> bool | None:
         """Return whether the pause switch allows charging."""

@@ -62,6 +62,7 @@ test("each status has its tone", () => {
     waiting: "off",
     paused_overload: "bad",
     no_data: "bad",
+    charger_offline: "warn",
     off: "off",
     something_new: "off",
   };
@@ -110,6 +111,7 @@ test("the other statuses have their own sentence", () => {
     paused_overload: "Paused: the house alone leaves no room for charging.",
     paused_target: "Paused: 80 % reached.",
     no_data: "No meter data, the charger is at its minimum (6 A).",
+    charger_offline: "The charger cannot be reached, regulation is on hold.",
     off: "Off. The charger stays at its minimum (6 A).",
   };
   for (const [status, text] of Object.entries(expected)) {
@@ -135,6 +137,7 @@ test("no sentence shows a missing value", () => {
     "paused_overload",
     "paused_target",
     "no_data",
+    "charger_offline",
     "something_new",
     undefined,
   ];

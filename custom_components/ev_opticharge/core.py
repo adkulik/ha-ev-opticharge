@@ -28,6 +28,7 @@ class Settings:
     raise_min_interval: float = 120
     readback_timeout: float = 120
     no_data_delay: float = 60
+    offline_delay: float = 60
     min_before_pause: float = 30
     resume_free: float = 120
     min_pause: float = 600
@@ -60,6 +61,8 @@ class Readings:
     power_at: float | None = None  # when power_w last updated
     connected: bool = True
     charging: bool = False
+    # The charger cannot be reached; connected and charging are then the last known.
+    offline: bool = False
     allowed: bool | None = None  # pause switch: True = charging allowed
     soc: float | None = None
     soc_estimate: float | None = None
@@ -79,6 +82,8 @@ class Memory:
     over_since: float | None = None
     no_data_since: float | None = None
     no_data: bool = False
+    offline_since: float | None = None
+    offline: bool = False  # the charger has been out of reach for a while
     wanted: int | None = None  # target seen, for stability timing
     wanted_since: float | None = None
     set_value: int | None = None  # last limit this integration sent or adopted
@@ -175,12 +180,16 @@ def phase_split(
     """Return (current, house load, charger share) for each phase.
 
     The share is the one the target current is computed with, but never more
-    than the phase current. A phase without a reading has no split.
+    than the phase current. A phase without a reading has no split, and neither
+    has any while the charger cannot be reached, as its draw is not known then.
     """
     split: list[tuple[float | None, float | None, float | None]] = []
     for phase, current in enumerate(r.currents):
         if current is None:
             split.append((None, None, None))
+            continue
+        if r.offline:
+            split.append((current, None, None))
             continue
         share = max(_charger_share(settings, r, phase), 0)
         charger = min(share, max(current, 0))
@@ -213,7 +222,8 @@ def _data_missing(settings: Settings, r: Readings) -> bool:
         return True
     if surplus_active(settings, r) and r.grid_w is None:
         return True
-    return settings.has_power and r.charging and r.power_w is None
+    # A charger out of reach has a state of its own.
+    return settings.has_power and r.charging and r.power_w is None and not r.offline
 
 
 def surplus_active(settings: Settings, r: Readings) -> bool:
@@ -242,7 +252,16 @@ def _track_time(settings: Settings, r: Readings, m: Memory) -> Memory:
         no_data_since = r.now if m.no_data_since is None else m.no_data_since
     no_data = missing and r.now - no_data_since >= settings.no_data_delay
 
+    offline_since = None
+    if r.offline:
+        offline_since = r.now if m.offline_since is None else m.offline_since
+    # Once noted it lasts, also over a restart, until the charger is back.
+    offline = r.offline and (
+        m.offline or r.now - offline_since >= settings.offline_delay
+    )
+
     # A target from incomplete readings must not count as stable.
+    missing = missing or r.offline
     wanted = None if missing else target_current(settings, r, _headroom(settings, r, m))
     wanted_since = m.wanted_since if wanted == m.wanted else r.now
 
@@ -251,6 +270,8 @@ def _track_time(settings: Settings, r: Readings, m: Memory) -> Memory:
         over_since=over_since,
         no_data_since=no_data_since,
         no_data=no_data,
+        offline_since=offline_since,
+        offline=offline,
         wanted=wanted,
         wanted_since=wanted_since,
     )
@@ -330,7 +351,8 @@ def _track_surplus(settings: Settings, r: Readings, m: Memory) -> Memory:
 
     This also runs without a car, so that a new one can be judged at once.
     """
-    if not settings.has_surplus or r.grid_w is None:
+    # Out of reach the charger may report nothing drawn while the car still charges.
+    if not settings.has_surplus or r.grid_w is None or r.offline:
         return replace(m, enough_since=None, short_since=None)
 
     # A stopped charger may still report the power of the finished session.
@@ -689,6 +711,9 @@ def _decide_pause(
 ) -> tuple[bool | None, list[str], Memory]:
     """Return the pause command to send, the events and the new flags."""
     m = _track_pause_times(settings, r, m)
+    if r.offline:
+        # Nothing the switch shows or is told counts until the charger is back.
+        return None, [], replace(m, allowed_at=None)
     if not settings.has_pause:
         m = replace(m, paused_overload=False, paused_target=False, pause_request=None)
         return None, [], replace(m, paused_surplus=False, allowed_at=None)
@@ -744,15 +769,18 @@ def _update_target_reset(r: Readings, m: Memory) -> tuple[bool | None, Memory]:
 
 def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
     """Return what to do for this snapshot, and the memory for the next one."""
-    had_no_data = m.no_data
+    had_no_data, was_offline = m.no_data, m.offline
     m = _track_time(settings, r, m)
     events = []
     if m.no_data != had_no_data:
         events.append("no_data" if m.no_data else "data_restored")
+    if m.offline != was_offline:
+        events.append("charger_offline" if m.offline else "charger_online")
 
     by_hand = _changed_by_hand(r, m)
     # Without a car too, so that the next one starts from the minimum.
-    hold_minimum = not r.enabled or m.no_data or not r.connected
+    # Out of reach too: a cloud may pass the minimum on once the charger is back.
+    hold_minimum = not r.enabled or m.no_data or m.offline or not r.connected
     if by_hand and not hold_minimum:
         m = replace(m, set_value=_reported_limit(r), set_at=r.now, confirmed_at=r.now)
     if r.limit is not None:
@@ -763,7 +791,14 @@ def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
     overload = _excess(settings, r) > 0
     lasting = overload and r.now - m.over_since >= settings.overload_delay
     unapplied = _unapplied(r, m)
-    timed_out = unapplied and r.now - m.set_at >= settings.readback_timeout
+    # A charger out of reach cannot be expected to answer.
+    # What was sent meanwhile may be lost, so it is sent again on return.
+    returned = was_offline and not m.offline
+    timed_out = (
+        unapplied
+        and not r.offline
+        and (returned or r.now - m.set_at >= settings.readback_timeout)
+    )
 
     value = None
     if hold_minimum:
@@ -783,7 +818,7 @@ def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
             value = _towards_target(settings, r, m)
 
     if value is not None:
-        if timed_out and not by_hand:
+        if timed_out and not by_hand and not returned:
             events.append("limit_not_applied")
         m = replace(m, set_value=value, set_at=r.now, confirmed_at=None)
 
@@ -794,7 +829,9 @@ def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
     if set_to_target:
         events.append("target_reset")
 
-    if not r.enabled:
+    if m.offline:
+        status = "charger_offline"
+    elif not r.enabled:
         status = "off"
     elif not r.connected:
         status = "waiting"
@@ -805,7 +842,7 @@ def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
     else:
         status = "monitoring"
     # A surplus pause goes on without data; "no_data" would read as charging.
-    if status != "no_data" or m.paused_surplus:
+    if status != "charger_offline" and (status != "no_data" or m.paused_surplus):
         if m.paused_overload:
             status = "paused_overload"
         elif m.paused_target:

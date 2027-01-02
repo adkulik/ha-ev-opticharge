@@ -70,11 +70,13 @@
         "description": "Válaszd ki, mit jelentenek a(z) {sensor} állapotai. Most ezt mutatja: {current}\n\nA listában azok az állapotok vannak, amelyeket az érzékelő a sajátjaként megad, amit most mutat, és amiket az elmúlt 14 napban mutatott. Ami hiányzik, azt be is írhatod. {history_note}\n\nA csatlakoztatott állapotok közé vedd fel azt is, amit a töltő szünet alatt mutat; különben a szünet az autó kihúzásának számít.",
         "data": {
           "connected_states": "Csatlakoztatott autót jelző állapotok",
-          "charging_states": "Folyamatban lévő töltést jelző állapotok"
+          "charging_states": "Folyamatban lévő töltést jelző állapotok",
+          "offline_states": "A töltő offline állapotai"
         },
         "data_description": {
           "connected_states": "Minden állapot, amelyben autó van a töltőn, akár tölt, akár nem.",
-          "charging_states": "Azok az állapotok, amelyekben az autó áramot vesz fel."
+          "charging_states": "Azok az állapotok, amelyekben az autó áramot vesz fel.",
+          "offline_states": "Nem kötelező. Csak olyan töltőhöz kell, amely külön állapotot mutat, ha nincs kapcsolata, ilyen a Wallbox „Disconnected” állapota. Hagyd üresen, ha ez a te töltődnél a kihúzott autót jelenti. A nem elérhető állapot magától ide számít."
         }
       },
       "car_states": {
@@ -95,7 +97,8 @@
       "states_required": "Adj meg legalább egy állapotot a kiválasztott érzékelőhöz.",
       "grid_power_missing": "Válaszd ki a hálózati teljesítmény érzékelőjét is.",
       "same_sensor": "Válassz két különböző érzékelőt, vagy hagyd ezt üresen.",
-      "inverted_with_export": "Külön visszatáplálás-érzékelővel ennek kikapcsolva kell lennie."
+      "inverted_with_export": "Külön visszatáplálás-érzékelővel ennek kikapcsolva kell lennie.",
+      "states_overlap": "Egy állapot nem jelentheti egyszerre azt, hogy a töltő offline, és azt, hogy autó van rajta vagy tölt."
     },
     "abort": {
       "already_configured": "Ez a töltőáram-korlát már be van állítva.",
@@ -173,11 +176,13 @@
         "description": "Válaszd ki, mit jelentenek a(z) {sensor} állapotai. Most ezt mutatja: {current}\n\nA listában azok az állapotok vannak, amelyeket az érzékelő a sajátjaként megad, amit most mutat, és amiket az elmúlt 14 napban mutatott. Ami hiányzik, azt be is írhatod. {history_note}\n\nA csatlakoztatott állapotok közé vedd fel azt is, amit a töltő szünet alatt mutat; különben a szünet az autó kihúzásának számít.",
         "data": {
           "connected_states": "Csatlakoztatott autót jelző állapotok",
-          "charging_states": "Folyamatban lévő töltést jelző állapotok"
+          "charging_states": "Folyamatban lévő töltést jelző állapotok",
+          "offline_states": "A töltő offline állapotai"
         },
         "data_description": {
           "connected_states": "Minden állapot, amelyben autó van a töltőn, akár tölt, akár nem.",
-          "charging_states": "Azok az állapotok, amelyekben az autó áramot vesz fel."
+          "charging_states": "Azok az állapotok, amelyekben az autó áramot vesz fel.",
+          "offline_states": "Nem kötelező. Csak olyan töltőhöz kell, amely külön állapotot mutat, ha nincs kapcsolata, ilyen a Wallbox „Disconnected” állapota. Hagyd üresen, ha ez a te töltődnél a kihúzott autót jelenti. A nem elérhető állapot magától ide számít."
         }
       },
       "car_states": {
@@ -199,7 +204,8 @@
       "already_configured": "Ez a töltőáram-korlát már be van állítva.",
       "grid_power_missing": "Válaszd ki a hálózati teljesítmény érzékelőjét is.",
       "same_sensor": "Válassz két különböző érzékelőt, vagy hagyd ezt üresen.",
-      "inverted_with_export": "Külön visszatáplálás-érzékelővel ennek kikapcsolva kell lennie."
+      "inverted_with_export": "Külön visszatáplálás-érzékelővel ennek kikapcsolva kell lennie.",
+      "states_overlap": "Egy állapot nem jelentheti egyszerre azt, hogy a töltő offline, és azt, hogy autó van rajta vagy tölt."
     }
   },
   "entity": {
@@ -227,7 +233,8 @@
           "paused_overload": "Szünetel: túlterhelés",
           "paused_target": "Szünetel: célérték elérve",
           "paused_surplus": "Szünetel: napra vár",
-          "no_data": "Nincs adat"
+          "no_data": "Nincs adat",
+          "charger_offline": "A töltő nem elérhető"
         }
       },
       "target_current": {

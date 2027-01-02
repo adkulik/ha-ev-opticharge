@@ -100,6 +100,7 @@ async def test_status_is_an_enum_with_all_values(home):
         "paused_target",
         "paused_surplus",
         "no_data",
+        "charger_offline",
     ]
 
 

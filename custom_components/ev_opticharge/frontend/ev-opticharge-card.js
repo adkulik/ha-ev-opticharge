@@ -14,6 +14,7 @@ export const STRINGS = {
     status_paused_target: "Target reached",
     status_paused_surplus: "Waiting for sun",
     status_no_data: "No meter data",
+    status_charger_offline: "Charger offline",
     status_other: "Unknown state",
     charging: "Charging",
     charging_at: "Charging at {limit} A",
@@ -33,6 +34,7 @@ export const STRINGS = {
     restart: " Earliest restart: {time}.",
     no_data: "No meter data, the charger is at its minimum ({min} A).",
     no_data_plain: "No meter data, the charger is at its minimum.",
+    charger_offline: "The charger cannot be reached, regulation is on hold.",
     off: "Off. The charger stays at its minimum ({min} A).",
     off_plain: "Off. The charger stays at its minimum.",
     house: "house",
@@ -68,6 +70,7 @@ export const STRINGS = {
     status_paused_target: "Cél elérve",
     status_paused_surplus: "Napra vár",
     status_no_data: "Nincs mérőadat",
+    status_charger_offline: "A töltő nem elérhető",
     status_other: "Ismeretlen állapot",
     charging: "Tölt",
     charging_at: "{limit} A-rel tölt",
@@ -87,6 +90,7 @@ export const STRINGS = {
     restart: " Legkorábbi újraindulás: {time}.",
     no_data: "Nincs mérőadat, a töltő a legkisebb áramon áll ({min} A).",
     no_data_plain: "Nincs mérőadat, a töltő a legkisebb áramon áll.",
+    charger_offline: "A töltő nem elérhető, a szabályozás szünetel.",
     off: "Kikapcsolva. A töltő a legkisebb áramon áll ({min} A).",
     off_plain: "Kikapcsolva. A töltő a legkisebb áramon áll.",
     house: "ház",
@@ -165,6 +169,7 @@ const TONES = {
   waiting: "off",
   paused_overload: "bad",
   no_data: "bad",
+  charger_offline: "warn",
   off: "off",
 };
 
@@ -207,6 +212,9 @@ export function sentence(view, settings, t) {
   const status = view?.status;
   const min = view?.charger_min;
   const target = settings?.target;
+  if (status === "charger_offline") {
+    return t.charger_offline;
+  }
   if (status === "off") {
     return isNumber(min) ? fill(t.off, { min: show(min) }) : t.off_plain;
   }

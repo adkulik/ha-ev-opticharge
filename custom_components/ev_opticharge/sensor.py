@@ -23,6 +23,7 @@ STATUSES = [
     "paused_target",
     "paused_surplus",
     "no_data",
+    "charger_offline",
 ]
 
 

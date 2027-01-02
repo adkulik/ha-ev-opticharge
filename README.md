@@ -231,6 +231,17 @@ Shown when a charger status sensor was picked. You choose which of its states
 mean that a car is connected and which mean that it is charging. Both lists are
 required.
 
+A third list is optional: the states that mean the charger is offline. Use it if
+your charger shows a state of its own when it loses its connection, such as
+"Disconnected" on a Wallbox. On other chargers the same word can mean that the
+car is unplugged; leave the list empty then. A charger whose limit entity is
+unavailable counts as offline without any setting.
+
+While the charger is offline nothing can be regulated. The integration remembers
+the car and its own pause, sends no new pause or resume, and asks for the minimum
+current after 60 seconds. Whether that reaches the charger depends on its
+integration; until it is back it may go on at its last limit.
+
 The step names what the sensor shows right now, and offers the states it says
 it has, the one it shows now and those it showed in the last 14 days. A state
 that has not occurred yet can be typed in. Without recorded history the list is
@@ -292,15 +303,16 @@ The values you set are kept over restarts.
 
 If several apply, the first in this order is shown:
 
-1. `no_data`, only while "Dynamic limit" is on, a car is connected and there is
+1. `charger_offline`
+2. `no_data`, only while "Dynamic limit" is on, a car is connected and there is
    no surplus pause
-2. `paused_overload`
-3. `paused_target`
-4. `paused_surplus`
-5. `off`
-6. `waiting`
-7. `reducing`
-8. `monitoring`
+3. `paused_overload`
+4. `paused_target`
+5. `paused_surplus`
+6. `off`
+7. `waiting`
+8. `reducing`
+9. `monitoring`
 
 So a pause is shown even while "Dynamic limit" is off, and missing data is then
 only reported by the `no_data` event.
@@ -315,6 +327,7 @@ only reported by the `no_data` event.
 | `paused_target` | Paused: target reached | Paused by the integration at the charge target. |
 | `paused_surplus` | Paused: waiting for sun | Paused by the integration because there is not enough solar surplus. |
 | `no_data` | No data | Meter data has been missing for 60 seconds or more. |
+| `charger_offline` | Charger offline | The charger has been out of reach for 60 seconds or more. |
 
 ## Dashboard card
 
@@ -381,6 +394,8 @@ with a `type` and the `entry_id`:
 | `target_reset` | "Charge to target" was switched back on because the battery is full. |
 | `no_data` | Required readings have been missing for 60 seconds. |
 | `data_restored` | The readings are back. |
+| `charger_offline` | The charger has been out of reach for 60 seconds. |
+| `charger_online` | The charger can be reached again. |
 | `limit_not_applied` | The charger did not apply a current limit within 120 seconds. |
 | `states_incomplete` | A state that is not set up as "connected" kept following the integration's pause and is now treated as connected. The event also carries the `state`. |
 

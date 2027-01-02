@@ -70,11 +70,13 @@
         "description": "Choose what the states of {sensor} mean. Right now it shows: {current}\n\nThe list holds the states the sensor says it has, the one it shows now and those it showed in the last 14 days. A state that is missing can be typed in. {history_note}\n\nInclude the state the charger shows while paused among the connected states; otherwise a pause reads as unplugging.",
         "data": {
           "connected_states": "States meaning a car is connected",
-          "charging_states": "States meaning the charger is charging"
+          "charging_states": "States meaning the charger is charging",
+          "offline_states": "States meaning the charger is offline"
         },
         "data_description": {
           "connected_states": "Every state in which a car is plugged in, whether it charges or not.",
-          "charging_states": "The states in which the car draws current."
+          "charging_states": "The states in which the car draws current.",
+          "offline_states": "Optional. Only for a charger that shows a state of its own when it has no connection, such as \"Disconnected\" on a Wallbox. Leave it empty if that state means an unplugged car on yours. Being unavailable always counts."
         }
       },
       "car_states": {
@@ -95,7 +97,8 @@
       "states_required": "Enter at least one state for the selected sensor.",
       "grid_power_missing": "Select the grid power sensor too.",
       "same_sensor": "Select two different sensors, or leave this one empty.",
-      "inverted_with_export": "With an export sensor this has to be off."
+      "inverted_with_export": "With an export sensor this has to be off.",
+      "states_overlap": "A state cannot mean offline and connected or charging at the same time."
     },
     "abort": {
       "already_configured": "This charger current limit is already set up.",
@@ -173,11 +176,13 @@
         "description": "Choose what the states of {sensor} mean. Right now it shows: {current}\n\nThe list holds the states the sensor says it has, the one it shows now and those it showed in the last 14 days. A state that is missing can be typed in. {history_note}\n\nInclude the state the charger shows while paused among the connected states; otherwise a pause reads as unplugging.",
         "data": {
           "connected_states": "States meaning a car is connected",
-          "charging_states": "States meaning the charger is charging"
+          "charging_states": "States meaning the charger is charging",
+          "offline_states": "States meaning the charger is offline"
         },
         "data_description": {
           "connected_states": "Every state in which a car is plugged in, whether it charges or not.",
-          "charging_states": "The states in which the car draws current."
+          "charging_states": "The states in which the car draws current.",
+          "offline_states": "Optional. Only for a charger that shows a state of its own when it has no connection, such as \"Disconnected\" on a Wallbox. Leave it empty if that state means an unplugged car on yours. Being unavailable always counts."
         }
       },
       "car_states": {
@@ -199,7 +204,8 @@
       "already_configured": "This charger current limit is already set up.",
       "grid_power_missing": "Select the grid power sensor too.",
       "same_sensor": "Select two different sensors, or leave this one empty.",
-      "inverted_with_export": "With an export sensor this has to be off."
+      "inverted_with_export": "With an export sensor this has to be off.",
+      "states_overlap": "A state cannot mean offline and connected or charging at the same time."
     }
   },
   "entity": {
@@ -227,7 +233,8 @@
           "paused_overload": "Paused: overload",
           "paused_target": "Paused: target reached",
           "paused_surplus": "Paused: waiting for sun",
-          "no_data": "No data"
+          "no_data": "No data",
+          "charger_offline": "Charger offline"
         }
       },
       "target_current": {

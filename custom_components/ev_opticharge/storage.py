@@ -14,6 +14,7 @@ from .const import (
     CONF_CHARGING_STATES,
     CONF_CONNECTED_STATES,
     CONF_LIMIT_ENTITY,
+    CONF_OFFLINE_STATES,
     CONF_PAUSE_SWITCH,
     CONF_STATUS_SENSOR,
     DOMAIN,
@@ -31,6 +32,7 @@ STORAGE_VERSION = 1
 # restart or when the clock is set back, because the time in between is unknown.
 CONTINUOUS_TIMERS = (
     "over_since",
+    "offline_since",
     "at_min_since",
     "free_since",
     "allowed_at",
@@ -202,7 +204,12 @@ def restore_values(data: dict[str, Any]) -> dict[str, Any]:
 
 
 # What the learned states are about; they are forgotten when one changes.
-LEARNED_ABOUT = (CONF_STATUS_SENSOR, CONF_CONNECTED_STATES, CONF_CHARGING_STATES)
+LEARNED_ABOUT = (
+    CONF_STATUS_SENSOR,
+    CONF_CONNECTED_STATES,
+    CONF_CHARGING_STATES,
+    CONF_OFFLINE_STATES,
+)
 
 
 def restore_learned(

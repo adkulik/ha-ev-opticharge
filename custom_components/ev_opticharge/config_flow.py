@@ -38,6 +38,7 @@ from .const import (
     CONF_GRID_POWER_SENSOR,
     CONF_LIMIT_ENTITY,
     CONF_MIN_PAUSE,
+    CONF_OFFLINE_STATES,
     CONF_PAUSE_SWITCH,
     CONF_PHASE_LIMIT,
     CONF_POWER_SENSOR,
@@ -127,9 +128,15 @@ SURPLUS_SCHEMA = vol.Schema(
 )
 # A sensor with a text state is of no use without the states that matter.
 STATES_OF_SENSOR = {
-    CONF_STATUS_SENSOR: (CONF_CONNECTED_STATES, CONF_CHARGING_STATES),
+    CONF_STATUS_SENSOR: (
+        CONF_CONNECTED_STATES,
+        CONF_CHARGING_STATES,
+        CONF_OFFLINE_STATES,
+    ),
     CONF_CAR_STATE_SENSOR: (CONF_CAR_CHARGING_STATES,),
 }
+# Most chargers need none: not being available counts without being listed.
+OPTIONAL_STATES = {CONF_OFFLINE_STATES}
 # Shown where a sensor has no state or no history, if no translation is found.
 NO_STATE = "\u2014"
 NO_HISTORY = "No history was available for this sensor."
@@ -342,10 +349,21 @@ class _SettingsSteps:
             errors = {
                 field: "states_required"
                 for field, states in chosen.items()
-                if not states
+                if not states and field not in OPTIONAL_STATES
             }
+            offline = set(chosen.get(CONF_OFFLINE_STATES, ()))
+            if any(
+                offline & set(states)
+                for field, states in chosen.items()
+                if field != CONF_OFFLINE_STATES
+            ):
+                errors[CONF_OFFLINE_STATES] = "states_overlap"
             if not errors:
-                self._options.update(chosen)
+                for field, states in chosen.items():
+                    if states:
+                        self._options[field] = states
+                    else:
+                        self._options.pop(field, None)
                 return await self._async_next_states_step(sensor)
 
         entity_id = self._options[sensor]

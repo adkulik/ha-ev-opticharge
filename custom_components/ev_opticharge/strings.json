@@ -76,7 +76,7 @@
         "data_description": {
           "connected_states": "Every state in which a car is plugged in, whether it charges or not.",
           "charging_states": "The states in which the car draws current.",
-          "offline_states": "Optional. Only for a charger that shows a state of its own when it has no connection, such as \"Disconnected\" on a Wallbox. Leave it empty if that state means an unplugged car on yours. Being unavailable always counts."
+          "offline_states": "Optional. Only for a charger that shows a state of its own when it has no connection, such as \"Disconnected\" on a Wallbox. Leave it empty if that state means an unplugged car on yours. Being unavailable counts by itself."
         }
       },
       "car_states": {
@@ -182,7 +182,7 @@
         "data_description": {
           "connected_states": "Every state in which a car is plugged in, whether it charges or not.",
           "charging_states": "The states in which the car draws current.",
-          "offline_states": "Optional. Only for a charger that shows a state of its own when it has no connection, such as \"Disconnected\" on a Wallbox. Leave it empty if that state means an unplugged car on yours. Being unavailable always counts."
+          "offline_states": "Optional. Only for a charger that shows a state of its own when it has no connection, such as \"Disconnected\" on a Wallbox. Leave it empty if that state means an unplugged car on yours. Being unavailable counts by itself."
         }
       },
       "car_states": {

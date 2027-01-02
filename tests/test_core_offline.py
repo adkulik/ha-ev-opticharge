@@ -137,3 +137,21 @@ def test_a_minimum_lost_in_the_outage_is_sent_again_on_return():
     decisions, _ = run(SETTINGS, timeline, memory)
     assert decisions[-1].set_limit == 6
     assert decisions[-1].events == ("charger_online",)
+
+
+def test_a_lost_minimum_does_not_wait_for_the_read_back_time():
+    memory = Memory(set_value=13, set_at=-900, seen_limit=13)
+    timeline = [gone(t) for t in (0, 60, 70)] + [at(80, limit=13, allowed=True)]
+    decisions, _ = run(SETTINGS, timeline, memory)
+    assert limits(decisions) == [None, 6, None, 6]
+
+
+def test_the_surplus_has_to_prove_itself_again_after_an_outage():
+    settings = replace(SETTINGS, has_surplus=True)
+    memory = Memory(surplus_w=0, surplus_at=-10, short_since=-10)
+    timeline = [gone(t, grid_w=3000, surplus=True) for t in range(0, 600, 10)]
+    timeline.append(
+        at(600, charging=True, allowed=True, grid_w=3000, power_w=0, surplus=True)
+    )
+    decisions, _ = run(settings, timeline, memory)
+    assert decisions[-1].pause is None

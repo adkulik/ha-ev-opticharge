@@ -279,13 +279,14 @@ class SourceReader:
     def _read_offline(self) -> bool:
         """Return whether the charger cannot be reached right now.
 
-        Without its limit entity nothing can be regulated. Some chargers keep
-        that one available and say so in their status instead.
+        A status that is known decides: the limit entity of some chargers is
+        unavailable just because no car is connected.
         """
+        status = self._known(CONF_STATUS_SENSOR)
+        if status is not None:
+            return self._says_offline(status)
         limit = self._state(CONF_LIMIT_ENTITY)
-        if limit is None or limit.state == STATE_UNAVAILABLE:
-            return True
-        return self._says_offline(self._known(CONF_STATUS_SENSOR))
+        return limit is None or limit.state == STATE_UNAVAILABLE
 
     def _read_allowed(self) -> bool | None:
         """Return whether the pause switch allows charging."""

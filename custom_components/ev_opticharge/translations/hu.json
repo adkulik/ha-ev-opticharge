@@ -76,7 +76,7 @@
         "data_description": {
           "connected_states": "Minden állapot, amelyben autó van a töltőn, akár tölt, akár nem.",
           "charging_states": "Azok az állapotok, amelyekben az autó áramot vesz fel.",
-          "offline_states": "Nem kötelező. Csak olyan töltőhöz kell, amely külön állapotot mutat, ha nincs kapcsolata, ilyen a Wallbox „Disconnected” állapota. Hagyd üresen, ha ez a te töltődnél a kihúzott autót jelenti. A nem elérhető állapot mindig ide számít."
+          "offline_states": "Nem kötelező. Csak olyan töltőhöz kell, amely külön állapotot mutat, ha nincs kapcsolata, ilyen a Wallbox „Disconnected” állapota. Hagyd üresen, ha ez a te töltődnél a kihúzott autót jelenti. A nem elérhető állapot magától ide számít."
         }
       },
       "car_states": {
@@ -182,7 +182,7 @@
         "data_description": {
           "connected_states": "Minden állapot, amelyben autó van a töltőn, akár tölt, akár nem.",
           "charging_states": "Azok az állapotok, amelyekben az autó áramot vesz fel.",
-          "offline_states": "Nem kötelező. Csak olyan töltőhöz kell, amely külön állapotot mutat, ha nincs kapcsolata, ilyen a Wallbox „Disconnected” állapota. Hagyd üresen, ha ez a te töltődnél a kihúzott autót jelenti. A nem elérhető állapot mindig ide számít."
+          "offline_states": "Nem kötelező. Csak olyan töltőhöz kell, amely külön állapotot mutat, ha nincs kapcsolata, ilyen a Wallbox „Disconnected” állapota. Hagyd üresen, ha ez a te töltődnél a kihúzott autót jelenti. A nem elérhető állapot magától ide számít."
         }
       },
       "car_states": {

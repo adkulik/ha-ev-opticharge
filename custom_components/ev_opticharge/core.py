@@ -351,7 +351,8 @@ def _track_surplus(settings: Settings, r: Readings, m: Memory) -> Memory:
 
     This also runs without a car, so that a new one can be judged at once.
     """
-    if not settings.has_surplus or r.grid_w is None:
+    # Out of reach the charger may report nothing drawn while the car still charges.
+    if not settings.has_surplus or r.grid_w is None or r.offline:
         return replace(m, enough_since=None, short_since=None)
 
     # A stopped charger may still report the power of the finished session.
@@ -359,9 +360,7 @@ def _track_surplus(settings: Settings, r: Readings, m: Memory) -> Memory:
     # A sensor that reports changes only stays silent if the car draws the same
     # after a new limit; waiting for it for ever would hide a loss of the sun.
     waited = m.set_at is not None and r.now - m.set_at >= settings.surplus_power_wait
-    # Out of reach it may report nothing drawn while the car still charges.
-    known = power is not None and not r.offline
-    if known and (waited or _power_is_fresh(settings, r, m)):
+    if power is not None and (waited or _power_is_fresh(settings, r, m)):
         average = power - r.grid_w
         if m.surplus_w is not None and m.surplus_at is not None:
             weight = exp(-max(r.now - m.surplus_at, 0) / settings.surplus_average)
@@ -793,8 +792,13 @@ def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
     lasting = overload and r.now - m.over_since >= settings.overload_delay
     unapplied = _unapplied(r, m)
     # A charger out of reach cannot be expected to answer.
-    answers = unapplied and not r.offline
-    timed_out = answers and r.now - m.set_at >= settings.readback_timeout
+    # What was sent meanwhile may be lost, so it is sent again on return.
+    returned = was_offline and not m.offline
+    timed_out = (
+        unapplied
+        and not r.offline
+        and (returned or r.now - m.set_at >= settings.readback_timeout)
+    )
 
     value = None
     if hold_minimum:
@@ -814,8 +818,6 @@ def step(settings: Settings, r: Readings, m: Memory) -> tuple[Decision, Memory]:
             value = _towards_target(settings, r, m)
 
     if value is not None:
-        # What was sent to a charger out of reach may simply be lost.
-        returned = was_offline and not m.offline
         if timed_out and not by_hand and not returned:
             events.append("limit_not_applied")
         m = replace(m, set_value=value, set_at=r.now, confirmed_at=None)

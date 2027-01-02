@@ -235,7 +235,8 @@ A third list is optional: the states that mean the charger is offline. Use it if
 your charger shows a state of its own when it loses its connection, such as
 "Disconnected" on a Wallbox. On other chargers the same word can mean that the
 car is unplugged; leave the list empty then. A charger whose limit entity is
-unavailable counts as offline without any setting.
+unavailable counts as offline without any setting, unless its status sensor still
+shows something else.
 
 While the charger is offline nothing can be regulated. The integration remembers
 the car and its own pause, sends no new pause or resume, and asks for the minimum

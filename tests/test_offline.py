@@ -65,11 +65,13 @@ async def test_without_the_setting_the_same_state_means_no_car(home):
 async def test_an_unavailable_limit_counts_without_a_setting(home, options):
     await home.setup(*options)
     home.set(LIMIT, "unavailable")
+    home.set(STATUS, "unavailable")
     await home.advance(50)
     assert shown(home).state != "charger_offline"
     await home.advance(20)
     assert shown(home).state == "charger_offline"
     home.set(LIMIT, 6)
+    home.set(STATUS, "connected")
     await home.advance(10)
     assert shown(home).state == "monitoring"
 
@@ -84,3 +86,12 @@ async def test_an_offline_state_is_never_learned_as_connected(hass, home):
         home.set(STATUS, "charging")
         await home.advance(20)
     assert entry.runtime_data.learned_states == ()
+
+
+async def test_a_known_status_decides_over_an_unavailable_limit(home):
+    await home.setup(WITH_STATUS)
+    home.set(LIMIT, "unavailable")
+    home.set(STATUS, "no car")
+    await home.advance(120)
+    assert shown(home).state == "waiting"
+    assert "charger_offline" not in home.events

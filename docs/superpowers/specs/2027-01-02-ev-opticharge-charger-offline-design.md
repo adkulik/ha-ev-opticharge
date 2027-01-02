@@ -4,7 +4,8 @@
 EV OptiCharge took that as unplugging: it showed "Waiting for a car", forgot its own pause and asked to resume charging.
 
 **What.**
-- Offline: the limit entity is unavailable or missing, or the status is one of the optional `offline_states`. The list has
+- Offline: the status is one of the optional `offline_states`, or the status is not known and the limit entity is
+  unavailable. A known status decides, as some limit entities are unavailable just because no car is connected. The list has
   no default, because on other chargers "disconnected" means an unplugged car.
 - From the first moment: the last known car and charging state are kept, and nothing is sent to the pause switch.
 - After 60 seconds: status `charger_offline`, event `charger_offline`, and the minimum current is requested. Regulation goes

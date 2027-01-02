@@ -6,7 +6,7 @@ Versions before 0.4.1 are described on the [releases page](https://github.com/ad
 ## 0.5.0
 
 - New status "Charger offline". When the charger cannot be reached for 60 seconds, the status and the card say so instead of
-  "Waiting for a car". Being unavailable counts by itself.
+  "Waiting for a car". Being unavailable counts by itself, unless the charger still reports its status.
 - New optional setting: states meaning the charger is offline. Some chargers show one when they lose their connection, such as
   "Disconnected" on a Wallbox. Set it under the integration's options; nothing changes for you if you leave it empty.
 - A lost connection no longer reads as unplugging. The integration remembers the car and its own pause, so charging does not
